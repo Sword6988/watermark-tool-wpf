@@ -9,8 +9,9 @@ C# / WPF / .NET Framework 4.8，未升框架、未改渲染与交互。
 
 - `Costura.Fody 6.0.0` + `Fody 6.8.2`（`PrivateAssets=all`）把 11 个托管程序集嵌进
   `WatermarkTool.exe`；`pdfium.dll` 以 `costura_win_x64.` 逻辑名嵌入并在启动时 preload。
-- 关闭 `AutoGenerateBindingRedirects` / `GenerateBindingRedirectsOutputType`，不再生成两个
-  `.config`；4.8 是 CLR v4 就地更新，无 config 正常运行，且避免 bindingRedirect 与资源解析冲突。
+- 关闭 `AutoGenerateBindingRedirects` / `GenerateBindingRedirectsOutputType`：**发布包不含
+  任何 `.config`**；4.8 是 CLR v4 就地更新，无 config 正常运行，且避免 bindingRedirect 与资源解析冲突。
+  注意 MSBuild 仍会在 `bin` 输出目录生成最小的 `exe.config`，不参与分发，由 `Package.ps1` 打包前清理。
 - `FodyWeavers.xml` 开 `CreateTemporaryAssemblies="true"`：PdfiumViewer 依赖
   `Assembly.Location` 定位原生库，纯内存加载时 `Location` 为空会抛
   `TypeInitializationException`，PDF 链路直接失败。
@@ -31,23 +32,48 @@ C# / WPF / .NET Framework 4.8，未升框架、未改渲染与交互。
 - 目录版 zip 里路径用反斜杠（`x64\pdfium.dll`）在 Linux 解压会生成带反斜杠的文件名；
   该 zip 自本版起退出主交付流程，瑕疵随之下线。
 
-### 验证结果
+### 封版前修复（同日补记，交付物已同步重建）
+
+最终交付前又做了一轮独立审计，发现 4 项 P2 / 9 项 P3，全部在本版内修复，渲染与交互零改动：
+
+- **P2-1 口令正向护栏缺失**：改了 `MediaDocument.IsPasswordRelated` 这条判定分支，却只有
+  负向用例 `pdf-open-error`。新增第 11 项 `pdf-password`：用 PDFsharp 生成「真打开口令」
+  与「仅所有者口令」两个加密 PDF，断言前者抛 `PasswordRequiredException` 且提示「打开口令」、
+  后者 `PageCount=1`，并硬断言产物带 `/Encrypt`，防止用例悄悄退化。
+- **P2-2 config 措辞与产物卫生**：文档写的「不再生成两个 .config」与事实不符，MSBuild 仍会在
+  `bin` 生成最小 config。`Package.ps1` 打包前清理 `*.config`，`VerifyOneFile.ps1` 增加
+  「发布目录无 config」断言，文档统一改为「发布包不含 config」。
+- **P2-3 版本号双真源**：`Package.ps1` 硬编码 `1.0.1`，与 README 宣称的唯一真源矛盾。
+  改为直接解析 `Directory.Build.props` 的 `<Version>`。
+- **P2-4 启动开销措辞**：2.1 秒是 `--selftest` 端到端耗时（含渲染），支撑不了「无统计差异」
+  的断言。降级为「未观察到可感知差异；未做纯启动专项测量」，保留跨启动复用的时间戳证据。
+- **P3**：`FodyWeavers.xml` 补 Why 注释（防后人关掉关键织入项）；自检注释编号与项号对齐；
+  Costura 缓存体积改为「每版本约 19 MB、多版本不自动清理、实测 38 MB」；
+  `VerifyOneFile.ps1` 增加自检项数下限（≥11）与 `[FAIL]` 计数断言；`git fetch --tags`；
+  `artifacts/RELEASE_NOTES.md` 纳入版本控制；commit 后重建使 `InformationalVersion`
+  带正确 commit hash；清理 artifacts 下 v1.0.0 解压残留目录。
+
+### 验证结果（最终发布物）
 
 | 项 | 结果 |
 |---|---|
-| `dotnet build WatermarkTool.sln -c Release` | 0 error / 0 warning |
 | `dotnet restore --locked-mode` | PASS |
-| XAML 资源键校验 | PASS：0 缺失 |
-| `SmokeTest.exe` / `--selftest` | 10/10 PASS（新增 `pdf-open-error`） |
-| `tools/VerifyOneFile.ps1` | PASS：空目录旁挂文件 0，10/10，PDF 三项与误报护栏全绿 |
+| `dotnet build WatermarkTool.sln -c Release` | 0 error / 0 warning |
+| XAML 资源键校验 | 67 引用 / 99 定义，0 缺失 |
+| `SmokeTest.exe` / `--selftest` | **11/11 PASS**（新增 `pdf-password`） |
+| `tools/VerifyOneFile.ps1` | PASS：空目录旁挂文件 0、发布目录 config 0、`[OK]` 项数 ≥11、PDF 四项与口令双向护栏全绿 |
 | `--uitest` | 目录版与**单文件版**各跑 PNG + 3 页 PDF，四轮 PASS |
 | `--uishot` | 4 张快照核对正常 |
-| 启动开销（端到端自检） | 单文件 2.12 / 2.13 / 2.16 s，目录版 2.17 / 2.16 / 2.06 s，无统计差异 |
-| 暂存残留 / 异常日志 | staging 0 条；修复后无新增异常日志（`error.log` 最后一条为 13:55 的 spike 诊断记录，已定位并修复） |
+| 全新 TEMP 冷启动（无 Costura 缓存、无 config） | 11/11 全绿，首次释放 19.4 MB |
+| 加密 PDF 三场景独立探针 | 真口令友好拒绝 / 仅所有者口令正常打开 / 损坏文件原样上抛 |
+| 启动开销 | 未做纯启动专项测量；端到端自检 单文件 2.12 / 2.13 / 2.16 s，目录版 2.17 / 2.16 / 2.06 s，未观察到可感知差异；跨启动复用由时间戳实验独立证实 |
+| GitHub Actions | success |
+| 暂存残留 / 异常日志 | staging 0 条；修复后无新增异常日志（`error.log` 停在 13:55 的 spike 诊断记录，已定位并修复） |
 
 ### 已知残留
 
-`%TEMP%\Costura\<hash>\` 会常驻约 18 MB 依赖缓存（可手动删，下次自动重建）；
+`%TEMP%\Costura\<hash>\` 每个 exe 版本常驻约 19 MB 依赖缓存，**旧版本目录不会自动清理**
+（本机两个版本累计实测 38 MB，可手动删，下次自动重建）；启动开销尚无纯启动专项测量。
 ImageSharp 2.1.11 的 NU1902 / NU1903 沿用 v1.0.0 结论，见 README 第一节。
 
 ---

@@ -1,4 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Weavers xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="FodyWeavers.xsd">
+  <!--
+    CreateTemporaryAssemblies MUST stay true. PdfiumViewer locates the native
+    pdfium.dll through Assembly.Location; assemblies loaded straight from
+    embedded resources have an empty Location and the whole PDF pipeline throws
+    TypeInitializationException. Costura writes them to its hash named temp
+    folder so Location is valid. Turning this off fails silently at runtime;
+    only the built in self test and tools/VerifyOneFile.ps1 catch it.
+
+    The native library is embedded as costura_win_x64.pdfium.dll. That is the
+    Costura 6.x RID based logical name; the older costura64. prefix no longer
+    works and makes the weaver throw during build.
+  -->
   <Costura IncludeDebugSymbols="false" CreateTemporaryAssemblies="true" DisableCleanup="false" />
 </Weavers>

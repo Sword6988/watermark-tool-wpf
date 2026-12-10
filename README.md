@@ -86,19 +86,25 @@ powershell -ExecutionPolicy Bypass -File tools\VerifyOneFile.ps1
 构建产物：`src\WatermarkTool.App\bin\Release\net48\WatermarkTool.exe`（已是织入后的单文件）。
 发布产物：`artifacts\WatermarkTool-v1.0.1-win-x64.exe`（约 17.7 MB），**发这一个文件即可**。
 v1.0.0 的目录版 zip 保留在旧 Release 作对照，v1.0.1 起不再产出 zip。
-版本号唯一真源是 `Directory.Build.props`，改版本时同步更新 `CHANGELOG.md`、
-`tools\Package.ps1` 与 Release 标签。
+版本号唯一真源是 `Directory.Build.props`：`tools\Package.ps1` 直接读取其中的
+`<Version>` 拼出产物名，不需要另行同步；升版时只需同步 `CHANGELOG.md` 与 Release 标签。
 
 **单文件怎么来的**：`Costura.Fody` 把 11 个托管程序集嵌成 exe 资源，运行时经
 `AssemblyResolve` 从资源加载；`pdfium.dll` 以 `costura_win_x64.` 为逻辑名嵌入，
 启动时释放到 `%TEMP%\Costura\<内容哈希>\win-x64\`。因为 PdfiumViewer 要读
 `Assembly.Location` 定位原生库，配置里必须开 `CreateTemporaryAssemblies="true"`
-（程序集落盘，`Location` 才有值），否则 PDF 链路会炸。两个 `.config` 已停止生成——
+（程序集落盘，`Location` 才有值），否则 PDF 链路会炸。**发布包不含任何 `.config`**：
 4.8 是 CLR v4 就地更新，缺 config 不影响运行，而 bindingRedirect 反而会与织入解析冲突。
+注意 MSBuild 仍可能在 `bin\Release\net48\` 生成最小的 `exe.config`，它不参与分发，
+`tools\Package.ps1` 会在打包前清理，`VerifyOneFile.ps1` 也会断言发布目录无 config。
 
-该临时目录按 exe 内容哈希命名并**跨启动复用**，不每次解压，实测启动开销与目录版无统计差异
-（端到端自检：单文件 2.12 / 2.13 / 2.16 秒，目录版 2.17 / 2.16 / 2.06 秒）。
-代价是 `%TEMP%\Costura\` 会常驻约 18 MB 缓存；可手动删除，下次启动自动重建。
+该临时目录按 exe 内容哈希命名并**跨启动复用**，不每次解压（跑一次自检后
+`watermarktool.core.dll` 时间戳不变，已实测）。**未做纯启动专项测量**：手上只有
+`--selftest` 的端到端耗时（单文件 2.12 / 2.13 / 2.16 秒，目录版 2.17 / 2.16 / 2.06 秒），
+其中含图片渲染、3 页 PDF 与两次 `/Rotate` 栅格化，2 秒总量会淹没零点几秒的启动差异，
+因此只能说**未观察到可感知差异**，不能据此断言启动开销严格无差异。
+代价是 `%TEMP%\Costura\<hash>\` 每个 exe 版本常驻约 19 MB；**不同版本各占一个目录、
+旧版本不会自动清理**（本机两个版本累计实测 38 MB）。可手动删除，下次启动自动重建。
 
 ```bat
 :: 直接启动
@@ -115,7 +121,7 @@ WatermarkTool.exe D:\扫描件\a.pdf D:\照片
 ## 三、自检（五条通道，全部可无人值守）
 
 ```bat
-:: 1) 核心链路（不开窗口）：10 项，见下方验证结果
+:: 1) 核心链路（不开窗口）：11 项，见下方验证结果
 tools\SmokeTest\bin\Release\net48\SmokeTest.exe <输出目录>
 
 :: 2) 应用自检（走 App.xaml 资源字典 + SelfTest）
@@ -126,7 +132,7 @@ WatermarkTool.exe --selftest
 WatermarkTool.exe --uitest <一个图片或 PDF 的绝对路径>
 :: 报告：%TEMP%\WatermarkTool\uitest\uitest_report.txt，退出码 0 = PASS
 
-:: 4) 单文件交付验收：exe 单独拷进空目录跑自检，断言 10 项全绿且旁挂文件数为 0
+:: 4) 单文件交付验收：exe 单独拷进空目录跑自检，断言 11 项全绿、发布目录无 config、旁挂文件数为 0
 powershell -ExecutionPolicy Bypass -File tools\VerifyOneFile.ps1
 ```
 
@@ -154,7 +160,8 @@ WatermarkTool.exe --uishot <输出目录>
 [OK] dlp-release 明文即刻清除 / 计数回退 / 普通路径是空操作
 [OK] batch-cancel 预取消 → Cancelled / 无成功 / 无产物
 [OK] pdf-open-error PdfException（非口令失败不再误报「该 PDF 设有打开口令」）
-总计 10 项 | 失败 0 项
+[OK] pdf-password 真口令=友好拒绝 仅所有者口令页数=1 该 PDF 已加密=True
+总计 11 项 | 失败 0 项
 [SELFTEST] PASS
 
 [UITEST] PASS  预览 + 调参无空白帧 + 批处理 + 单按钮状态切换链路通过（图片与 3 页 PDF 各跑一次）
@@ -162,9 +169,10 @@ WatermarkTool.exe --uishot <输出目录>
            处理中主按钮=取消处理 命令=CancelCommand；结束后按钮恢复=True
 [UISHOT] ui_top.png / ui_bottom.png / ui_field.png：进度条与输出目录行已消失；底部只剩一个主按钮（无文件时为灰底禁用态「开始添加水印」，与 BtnSecondary 禁用态同色），独立取消按钮已移除；右侧空态改为贴边撑满的虚线放置区（不再是居中白卡片），底色与画布一致，内含放大的「文档＋加号」图标、7 个支持格式徽章与「选择文件」CTA；文件列表空态提示正常；ui_field.png 为数字框 4 倍放大图，可见紧凑堆叠的步进三角与竖分隔线；圆盘 / 色板 / 滑块 / 主按钮四态正常
 [UIBUSY] ui_busy.png：处理中主按钮变红底白字「取消处理」且可点，无第二个取消按钮；状态点为蓝、状态文字「正在处理…」，参数面板灰化冻结
-[ONEFILE] PASS  单文件 exe 17.69 MB，空目录旁挂文件=0；10/10 自检含 pdf / rotate90 / rotate270 / pdf-open-error 全绿
+[ONEFILE] PASS  单文件 exe，空目录旁挂文件=0、发布目录 config=0；11/11 自检含 pdf / rotate90 / rotate270 / pdf-open-error / pdf-password 全绿
            单文件 exe 亦通过 PNG + 3 页 PDF 双 --uitest（预览、调参无空白帧、单按钮状态机、产物落盘）
-           启动开销：单文件 2.12 / 2.13 / 2.16 s，目录版 2.17 / 2.16 / 2.06 s（端到端自检，无统计差异）
+           启动开销：未做纯启动专项测量；端到端自检 单文件 2.12 / 2.13 / 2.16 s，目录版 2.17 / 2.16 / 2.06 s，未观察到可感知差异
+           机制证据：跨启动复用实测（临时目录内程序集时间戳不变），不每次解压
 ```
 
 ---
@@ -175,7 +183,7 @@ WatermarkTool.exe --uishot <输出目录>
 WatermarkTool.sln
 Directory.Build.props                   版本 / 程序集元数据 / 告警收敛 / 依赖锁定
 LICENSE / CHANGELOG.md / .gitignore
-.github/workflows/build.yml              CI：锁定还原 + Release 构建 + XAML 键校验 + SmokeTest + 单文件验收
+.github/workflows/build.yml              CI：锁定还原 + Release 构建 + XAML 键校验 + SmokeTest + 单文件验收（含自检项数下限 / 发布目录无 config 断言）
 （src 与 tools 下每个项目各有一份 packages.lock.json）
 ├─ src/
 │  ├─ WatermarkTool.Core/                 业务逻辑，纯类库，不引用 WPF
@@ -206,7 +214,7 @@ LICENSE / CHANGELOG.md / .gitignore
 │     ├─ Infrastructure/                ObservableObject / RelayCommand / BitmapBridge
 │     └─ Assets/                         app.ico、app_256.png（沿用原项目资源）
 ├─ tools/
-│  ├─ SmokeTest/                        控制台冒烟入口（跑 10 项核心自检）
+│  ├─ SmokeTest/                        控制台冒烟入口（跑 11 项核心自检）
 │  ├─ Spike/                            技术验证（ImageSharp / GDI+ / PDFsharp / pdfium）
 │  ├─ CheckXamlResources.ps1            校验所有 StaticResource 键都有定义（CI 调用）
 │  ├─ VerifyOneFile.ps1                 单文件空目录验收（自检全绿 + 无旁挂文件，CI 调用）
@@ -310,8 +318,10 @@ LICENSE / CHANGELOG.md / .gitignore
 9. DLP 解密能否成功取决于运行环境（见 §六）。
 10. **带打开口令的 PDF 不支持**：添加时直接拒绝并提示；只设所有者口令的 PDF 不受影响。
     非口令类失败（native 组件缺失、文件损坏、IO 错误）不会误报成口令问题，会原样上抛真实原因。
-11. 单文件版启动时会在 `%TEMP%\Costura\<内容哈希>\` 释放约 18 MB 依赖并**跨启动复用**；
+11. 单文件版启动时会在 `%TEMP%\Costura\<内容哈希>\` 释放约 19 MB 依赖并**跨启动复用**；
+    **每个 exe 版本各占一个目录，旧版本不会自动清理**（本机两个版本累计实测 38 MB），
     手动删除后下次启动自动重建。企业 DLP / 杀软可能扫描该目录，冷启动偶尔会多花一点时间。
+    启动开销尚无纯启动专项测量，见 §二。
 
 日志在 `%LOCALAPPDATA%\WatermarkTool\logs\`，按进程分文件（`runtime-<pid>.log`），只留最近 5 份，
 未捕获异常另写 `error.log`。

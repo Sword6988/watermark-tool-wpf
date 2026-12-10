@@ -150,7 +150,7 @@ namespace WatermarkTool.Core.Diagnostics
                 Check("pdf", false, ex.GetType().Name + "：" + ex.Message);
             }
 
-            // 4) /Rotate 页（补偿方向正确性）：90 与 270 都要覆盖 —— 前者发现过「漏一段」的缺陷
+            // 4-5) /Rotate 页（补偿方向正确性）：90 与 270 各占一项，前者发现过「漏一段」的缺陷
             foreach (var deg in new[] { 90, 270 })
             {
                 try
@@ -194,7 +194,7 @@ namespace WatermarkTool.Core.Diagnostics
                 }
             }
 
-            // 5) 参数合法化边界：循环量 / 钳位 / 颜色 / 后缀净化 / 非法值不抛
+            // 6) 参数合法化边界：循环量 / 钳位 / 颜色 / 后缀净化 / 非法值不抛
             try
             {
                 var ok = Math.Abs(SpecMath.WrapDeg(360)) < 1e-9
@@ -226,7 +226,7 @@ namespace WatermarkTool.Core.Diagnostics
                 Check("spec", false, ex.GetType().Name + "：" + ex.Message);
             }
 
-            // 6) 输出路径契约：绝不覆盖 + 唯一名 + 后缀不能穿越出目录
+            // 7) 输出路径契约：绝不覆盖 + 唯一名 + 后缀不能穿越出目录
             try
             {
                 var pathDir = Path.Combine(outDir, "paths");
@@ -247,7 +247,7 @@ namespace WatermarkTool.Core.Diagnostics
                 Check("output-path", false, ex.GetType().Name + "：" + ex.Message);
             }
 
-            // 7) DLP 明文生命周期：释放即刻删目录、普通文件绝不能被误删、计数不残留
+            // 8) DLP 明文生命周期：释放即刻删目录、普通文件绝不能被误删、计数不残留
             try
             {
                 var before = DlpLayer.CurrentPlainBytes;
@@ -270,7 +270,7 @@ namespace WatermarkTool.Core.Diagnostics
                 Check("dlp-release", false, ex.GetType().Name + "：" + ex.Message);
             }
 
-            // 8) 取消契约：预取消的批处理一个文件都不能落盘
+            // 9) 取消契约：预取消的批处理一个文件都不能落盘
             try
             {
                 var cancelDir = Path.Combine(outDir, "cancel");
@@ -296,7 +296,7 @@ namespace WatermarkTool.Core.Diagnostics
                 Check("batch-cancel", false, ex.GetType().Name + "：" + ex.Message);
             }
 
-            // 9) 非口令类打开失败不得误报「该 PDF 设有打开口令」。
+            // 10) 非口令类打开失败不得误报「该 PDF 设有打开口令」。
             // 单文件版曾因 pdfium 初始化失败被统一映射成口令提示，用户完全被误导。
             try
             {
@@ -319,6 +319,65 @@ namespace WatermarkTool.Core.Diagnostics
             catch (Exception ex)
             {
                 Check("pdf-open-error", false, ex.GetType().Name + "：" + ex.Message);
+            }
+
+            // 11) 口令正向场景：真打开口令必须给友好提示，只设所有者口令的 PDF 必须能正常打开。
+            // v1.0.1 改了 IsPasswordRelated 这条判定分支，却只加了负向用例（第 10 项）。
+            // 一旦 pdfium 升级、异常消息变化，友好提示会静默退化，直接违背 README §八第 10 条承诺。
+            try
+            {
+                var pwdDir = Path.Combine(outDir, "password");
+                Directory.CreateDirectory(pwdDir);
+                foreach (var stale in Directory.GetFiles(pwdDir))
+                {
+                    try { File.Delete(stale); } catch { /* 占用就靠 UniquePath 绕开 */ }
+                }
+
+                var userPwd = MediaCatalog.UniquePath(Path.Combine(pwdDir, "user-password.pdf"));
+                var ownerPwd = MediaCatalog.UniquePath(Path.Combine(pwdDir, "owner-password.pdf"));
+                using (var doc = new PdfDocument())
+                {
+                    var page = doc.AddPage();
+                    page.Width = XUnit.FromPoint(595);
+                    page.Height = XUnit.FromPoint(842);
+                    using (var gfx = XGraphics.FromPdfPage(page))
+                        gfx.DrawString("protected", new XFont("Arial", 14), XBrushes.Black, new XPoint(72, 90));
+                    doc.SecuritySettings.UserPassword = "secret123";
+                    doc.SecuritySettings.OwnerPassword = "owner456";
+                    doc.Save(userPwd);
+                }
+                using (var doc = new PdfDocument())
+                {
+                    var page = doc.AddPage();
+                    page.Width = XUnit.FromPoint(595);
+                    page.Height = XUnit.FromPoint(842);
+                    using (var gfx = XGraphics.FromPdfPage(page))
+                        gfx.DrawString("owner only", new XFont("Arial", 14), XBrushes.Black, new XPoint(72, 90));
+                    // 只设所有者口令：限制编辑 / 打印，但空用户口令仍可打开，不能误杀
+                    doc.SecuritySettings.OwnerPassword = "owner456";
+                    doc.Save(ownerPwd);
+                }
+
+                Exception captured = null;
+                try { using (var blocked = new MediaDocument(userPwd)) { } }
+                catch (Exception ex) { captured = ex; }
+                var blockedOk = captured is PasswordRequiredException
+                                && (captured.Message ?? string.Empty).IndexOf("打开口令", StringComparison.Ordinal) >= 0;
+
+                var ownerPages = -1;
+                try { using (var allowed = new MediaDocument(ownerPwd)) ownerPages = allowed.PageCount; }
+                catch { /* 记为失败，下面一并断言 */ }
+                var ownerEncrypted = Encoding.ASCII.GetString(File.ReadAllBytes(ownerPwd))
+                    .IndexOf("/Encrypt", StringComparison.Ordinal) >= 0;
+
+                // 加密标记也做硬断言：若 PDFsharp 哪天不再加密，这个正向用例就退化成「普通 PDF 能打开」
+                Check("pdf-password", blockedOk && ownerPages == 1 && ownerEncrypted,
+                    "真口令=" + (blockedOk ? "友好拒绝" : captured == null ? "未抛异常" : captured.GetType().Name) +
+                    " 仅所有者口令页数=" + ownerPages + " 该 PDF 已加密=" + ownerEncrypted);
+            }
+            catch (Exception ex)
+            {
+                Check("pdf-password", false, ex.GetType().Name + "：" + ex.Message);
             }
 
             var passed = lines.Count(l => l.StartsWith("[OK]", StringComparison.Ordinal));
