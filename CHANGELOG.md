@@ -50,8 +50,9 @@ C# / WPF / .NET Framework 4.8，未升框架、未改渲染与交互。
 - **P3**：`FodyWeavers.xml` 补 Why 注释（防后人关掉关键织入项）；自检注释编号与项号对齐；
   Costura 缓存体积改为「每版本约 19 MB、多版本不自动清理、实测 38 MB」；
   `VerifyOneFile.ps1` 增加自检项数下限（≥11）与 `[FAIL]` 计数断言；`git fetch --tags`；
-  `artifacts/RELEASE_NOTES.md` 纳入版本控制；commit 后重建使 `InformationalVersion`
-  带正确 commit hash；清理 artifacts 下 v1.0.0 解压残留目录。
+  `artifacts/RELEASE_NOTES.md` 纳入版本控制；`MediaDocument.IsPasswordRelated` 增加
+  `InnerException` 递归检查（环境 / 文件类异常排除规则不变）；commit 后重建使
+  `InformationalVersion` 带正确 commit hash；清理 artifacts 下 v1.0.0 解压残留目录。
 
 ### 验证结果（最终发布物）
 

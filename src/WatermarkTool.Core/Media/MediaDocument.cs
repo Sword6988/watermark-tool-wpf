@@ -39,7 +39,8 @@ namespace WatermarkTool.Core.Media
         /// <summary>
         /// 区分「真的是打开口令」与「环境 / 文件层面的其它失败」。
         /// 后者（native 组件缺失、程序集从内存加载导致位置为空、文件损坏、IO 错误）
-        /// 必须原样上抛，不能伪装成密码提示。
+        /// 必须原样上抛，不能伪装成密码提示。判定会向内检查 <see cref="Exception.InnerException"/>，
+        /// 但环境 / 文件类异常的排除规则在内层同样生效。
         /// </summary>
         private static bool IsPasswordRelated(Exception ex)
         {
@@ -50,10 +51,16 @@ namespace WatermarkTool.Core.Media
                 return false;
 
             var msg = ex.Message ?? string.Empty;
-            return msg.IndexOf("password", StringComparison.OrdinalIgnoreCase) >= 0
-                || msg.IndexOf("口令", StringComparison.Ordinal) >= 0
-                || msg.IndexOf("密码", StringComparison.Ordinal) >= 0
-                || msg.IndexOf("encrypted", StringComparison.OrdinalIgnoreCase) >= 0;
+            var hit = msg.IndexOf("password", StringComparison.OrdinalIgnoreCase) >= 0
+                      || msg.IndexOf("口令", StringComparison.Ordinal) >= 0
+                      || msg.IndexOf("密码", StringComparison.Ordinal) >= 0
+                      || msg.IndexOf("encrypted", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (hit) return true;
+
+            // pdfium / CLR 有时把真正的口令错误包在外层异常里，外层只剩笼统描述。
+            // 继续向内看，但上面那排环境 / 文件类异常的排除规则不放宽：
+            // 递归进去仍会先做类型判断，不会把 native 加载失败又误判成口令问题。
+            return ex.InnerException != null && IsPasswordRelated(ex.InnerException);
         }
 
         public MediaDocument(string path, string readPath = null)

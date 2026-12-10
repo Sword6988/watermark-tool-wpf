@@ -59,7 +59,8 @@ PDF `/Rotate` 补偿、「绝不覆盖」与全部界面交互零改动。
 （P2-3）、启动开销措辞降级（P2-4）；P3 含 `FodyWeavers.xml` Why 注释、自检注释编号对齐、
 Costura 缓存体积修正（每版本约 19 MB、旧版本不自动清理、实测累计 38 MB）、
 `VerifyOneFile.ps1` 自检项数下限与 `[FAIL]` 计数断言、`git fetch --tags`、
-`RELEASE_NOTES.md` 纳入版本控制、commit 后重建使 `InformationalVersion` 带正确 hash。
+`RELEASE_NOTES.md` 纳入版本控制、`IsPasswordRelated` 增加 `InnerException` 递归检查、
+commit 后重建使 `InformationalVersion` 带正确 hash。
 
 ## 验证结果（最终发布物）
 
