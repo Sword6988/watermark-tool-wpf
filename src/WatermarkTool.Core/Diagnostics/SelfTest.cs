@@ -296,6 +296,31 @@ namespace WatermarkTool.Core.Diagnostics
                 Check("batch-cancel", false, ex.GetType().Name + "：" + ex.Message);
             }
 
+            // 9) 非口令类打开失败不得误报「该 PDF 设有打开口令」。
+            // 单文件版曾因 pdfium 初始化失败被统一映射成口令提示，用户完全被误导。
+            try
+            {
+                var bad = Path.Combine(cnDir, "损坏文档.pdf");
+                File.WriteAllText(bad, "this is not a pdf");
+                Exception captured = null;
+                try
+                {
+                    using (var doc = new MediaDocument(bad)) { }
+                }
+                catch (Exception ex)
+                {
+                    captured = ex;
+                }
+                var ok = captured != null
+                         && !(captured is PasswordRequiredException)
+                         && (captured.Message ?? string.Empty).IndexOf("打开口令", StringComparison.Ordinal) < 0;
+                Check("pdf-open-error", ok, captured == null ? "未抛异常" : captured.GetType().Name);
+            }
+            catch (Exception ex)
+            {
+                Check("pdf-open-error", false, ex.GetType().Name + "：" + ex.Message);
+            }
+
             var passed = lines.Count(l => l.StartsWith("[OK]", StringComparison.Ordinal));
             lines.Add(string.Empty);
             lines.Add("总计 " + (passed + failures.Count) + " 项 | 失败 " + failures.Count + " 项");

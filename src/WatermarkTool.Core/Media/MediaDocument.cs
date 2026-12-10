@@ -36,6 +36,26 @@ namespace WatermarkTool.Core.Media
         private PdfDocument _pdf;
         private bool _disposed;
 
+        /// <summary>
+        /// 区分「真的是打开口令」与「环境 / 文件层面的其它失败」。
+        /// 后者（native 组件缺失、程序集从内存加载导致位置为空、文件损坏、IO 错误）
+        /// 必须原样上抛，不能伪装成密码提示。
+        /// </summary>
+        private static bool IsPasswordRelated(Exception ex)
+        {
+            if (ex == null) return false;
+            if (ex is TypeInitializationException || ex is DllNotFoundException
+                || ex is BadImageFormatException || ex is FileNotFoundException
+                || ex is IOException || ex is UnauthorizedAccessException)
+                return false;
+
+            var msg = ex.Message ?? string.Empty;
+            return msg.IndexOf("password", StringComparison.OrdinalIgnoreCase) >= 0
+                || msg.IndexOf("口令", StringComparison.Ordinal) >= 0
+                || msg.IndexOf("密码", StringComparison.Ordinal) >= 0
+                || msg.IndexOf("encrypted", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         public MediaDocument(string path, string readPath = null)
         {
             Path = path ?? throw new ArgumentNullException(nameof(path));
@@ -54,17 +74,24 @@ namespace WatermarkTool.Core.Media
                 }
                 catch (Exception first)
                 {
+                    // 只有确证是口令问题才走下面这条分支。native 库加载失败、文件损坏、
+                    // 磁盘 IO 错误过去都会被套上「该 PDF 设有打开口令」，用户完全被误导；
+                    // 单文件版首次暴露了这个误报，这里一律原样上抛。
+                    if (!IsPasswordRelated(first)) throw;
+
                     // 先试空口令：只设了**所有者口令**（限制打印 / 编辑但允许打开）的 PDF 也能读，
-                    // 不能误杀。仍然失败才判定为「需要打开口令」。
+                    // 不能误杀。仍然失败且仍是口令问题才判定为「需要打开口令」。
                     try
                     {
                         _pdf = PdfDocument.Load(ReadPath, string.Empty);
                     }
-                    catch
+                    catch (Exception second)
                     {
-                        throw new PasswordRequiredException(
-                            "该 PDF 设有打开口令，需要密码才能读取 —— 请先用其它工具解除口令保护，再添加此文件"
-                            + "（原始错误：" + first.Message + "）");
+                        if (IsPasswordRelated(second))
+                            throw new PasswordRequiredException(
+                                "该 PDF 设有打开口令，需要密码才能读取 —— 请先用其它工具解除口令保护，再添加此文件"
+                                + "（原始错误：" + second.Message + "）");
+                        throw new InvalidDataException("无法读取 PDF：" + second.Message, second);
                     }
                 }
 

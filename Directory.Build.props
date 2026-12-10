@@ -1,13 +1,13 @@
 <Project>
 
   <!--
-      全解决方案共享的构建元数据。改版本号只改这里：Release 标签 v1.0.0、
+      全解决方案共享的构建元数据。改版本号只改这里：Release 标签 v1.0.1、
       程序集版本、打包脚本读取的版本必须保持一致。
   -->
   <PropertyGroup>
-    <Version>1.0.0</Version>
-    <AssemblyVersion>1.0.0.0</AssemblyVersion>
-    <FileVersion>1.0.0.0</FileVersion>
+    <Version>1.0.1</Version>
+    <AssemblyVersion>1.0.1.0</AssemblyVersion>
+    <FileVersion>1.0.1.0</FileVersion>
     <Product>图片 / PDF 文字水印工具</Product>
     <Company>Sword6988</Company>
     <Copyright>Copyright (c) 2026 Sword6988</Copyright>

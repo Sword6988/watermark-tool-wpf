@@ -1,6 +1,6 @@
 # 图片 / PDF 文字水印工具（C# + WPF / .NET Framework 4.8 重写版）
 
-> **版本 v1.0.0**（2026-12-10） · 仓库
+> **版本 v1.0.1**（2026-12-10） · 仓库
 > [Sword6988/watermark-tool-wpf](https://github.com/Sword6988/watermark-tool-wpf) ·
 > 许可 [MIT](LICENSE) · 变更记录 [CHANGELOG.md](CHANGELOG.md) ·
 > 全面审计 [docs/AUDIT-2026-12-10.md](docs/AUDIT-2026-12-10.md)
@@ -12,6 +12,10 @@
 > **本次界面调整**：移除底部进度条与「输出目录」预设行；水印处理完成后自动弹出「选择保存位置」
 > 对话框，确认后才写入文件；界面按统一的字号层级、间距刻度、圆角、配色和按钮四态重新美化。
 > 核心渲染、参数语义、平铺算法、PDF `/Rotate` 补偿与「绝不覆盖」契约均未改动。
+>
+> **v1.0.1 起主交付物是单个 `WatermarkTool.exe`**：所有托管 dll 与 `pdfium.dll` 由
+> `Costura.Fody` 织入 exe，不需要 `.config`、不需要 `_internal` 目录、不需要安装运行时
+> （.NET Framework 4.8 是 Windows 内置组件）。拷到新 Windows 电脑双击即用。
 
 原版模块与重写后类/文件的逐项对照见 **[docs/功能对应关系.md](docs/功能对应关系.md)**。
 
@@ -24,7 +28,7 @@
 | 目标框架 | .NET Framework 4.8（需装 Developer Pack） |
 | 平台 | **x64**（PdfiumViewer 原生库只有 x86_64，两个 exe 项目都锁了 `PlatformTarget=x64`） |
 | 构建 | .NET SDK 10（本次验证用 10.0.404）或 Visual Studio 2019 / 2022（MSBuild） |
-| 运行 | Windows 7 SP1 及以上，装了 .NET Framework 4.8 即可 |
+| 运行 | Windows 10 1903+ / Windows 11 / Server 2022+ **无需安装任何运行时**（4.8 系统内置）；Win7 SP1 / 8.1 / 老 Server 自行装 4.8 后同样可跑。单文件 exe 旁挂文件数为 0 |
 
 NuGet 依赖（由 `WatermarkTool.Core.csproj` 统一管理，还原时自动下载）：
 
@@ -34,6 +38,7 @@ NuGet 依赖（由 `WatermarkTool.Core.csproj` 统一管理，还原时自动下
 | `PDFsharp` | 1.50.5147 | PDF 读写；透明 PNG 图层 → `/SMask` |
 | `PdfiumViewer` | 2.13.0 | PDF 栅格化（预览与 DLP 探测） |
 | `PdfiumViewer.Native.x86_64.v8-xfa` | 2018.4.8.256 | pdfium 原生 DLL |
+| `Fody` / `Costura.Fody` | 6.8.2 / 6.0.0 | 仅 App 项目，`PrivateAssets=all`；把依赖织入单文件 exe |
 
 系统程序集：`System.Drawing`（GDI+，文字栅格化与旋转）、`System.Windows.Forms`（FolderBrowserDialog / PdfiumViewer 依赖）。
 
@@ -71,14 +76,29 @@ dotnet build WatermarkTool.sln -c Release
 :: 只构建 WPF 应用
 dotnet build src\WatermarkTool.App\WatermarkTool.App.csproj -c Release
 
-:: 一键打包 Release 产物（win-x64 zip，供发版用）
+:: 一键构建 + 产出单文件 exe + 空目录验收（供发版用）
 powershell -ExecutionPolicy Bypass -File tools\Package.ps1
+
+:: 只跑单文件验收（把 exe 单独拷进空目录跑全链路自检）
+powershell -ExecutionPolicy Bypass -File tools\VerifyOneFile.ps1
 ```
 
-产物：`src\WatermarkTool.App\bin\Release\net48\WatermarkTool.exe`，
-发布包：`artifacts\WatermarkTool-v1.0.0-win-x64.zip`（含 `x64\` 下的 pdfium 原生 DLL）。
+构建产物：`src\WatermarkTool.App\bin\Release\net48\WatermarkTool.exe`（已是织入后的单文件）。
+发布产物：`artifacts\WatermarkTool-v1.0.1-win-x64.exe`（约 17.7 MB），**发这一个文件即可**。
+v1.0.0 的目录版 zip 保留在旧 Release 作对照，v1.0.1 起不再产出 zip。
 版本号唯一真源是 `Directory.Build.props`，改版本时同步更新 `CHANGELOG.md`、
 `tools\Package.ps1` 与 Release 标签。
+
+**单文件怎么来的**：`Costura.Fody` 把 11 个托管程序集嵌成 exe 资源，运行时经
+`AssemblyResolve` 从资源加载；`pdfium.dll` 以 `costura_win_x64.` 为逻辑名嵌入，
+启动时释放到 `%TEMP%\Costura\<内容哈希>\win-x64\`。因为 PdfiumViewer 要读
+`Assembly.Location` 定位原生库，配置里必须开 `CreateTemporaryAssemblies="true"`
+（程序集落盘，`Location` 才有值），否则 PDF 链路会炸。两个 `.config` 已停止生成——
+4.8 是 CLR v4 就地更新，缺 config 不影响运行，而 bindingRedirect 反而会与织入解析冲突。
+
+该临时目录按 exe 内容哈希命名并**跨启动复用**，不每次解压，实测启动开销与目录版无统计差异
+（端到端自检：单文件 2.12 / 2.13 / 2.16 秒，目录版 2.17 / 2.16 / 2.06 秒）。
+代价是 `%TEMP%\Costura\` 会常驻约 18 MB 缓存；可手动删除，下次启动自动重建。
 
 ```bat
 :: 直接启动
@@ -92,10 +112,10 @@ WatermarkTool.exe D:\扫描件\a.pdf D:\照片
 
 ---
 
-## 三、自检（四条通道，全部可无人值守）
+## 三、自检（五条通道，全部可无人值守）
 
 ```bat
-:: 1) 核心链路（不开窗口）：9 项，见下方验证结果
+:: 1) 核心链路（不开窗口）：10 项，见下方验证结果
 tools\SmokeTest\bin\Release\net48\SmokeTest.exe <输出目录>
 
 :: 2) 应用自检（走 App.xaml 资源字典 + SelfTest）
@@ -105,6 +125,9 @@ WatermarkTool.exe --selftest
 :: 3) 端到端界面自检：真窗口 → 加文件 → 首帧 → 改参数验证「调参无空白帧」→ 批处理 → 检查产物
 WatermarkTool.exe --uitest <一个图片或 PDF 的绝对路径>
 :: 报告：%TEMP%\WatermarkTool\uitest\uitest_report.txt，退出码 0 = PASS
+
+:: 4) 单文件交付验收：exe 单独拷进空目录跑自检，断言 10 项全绿且旁挂文件数为 0
+powershell -ExecutionPolicy Bypass -File tools\VerifyOneFile.ps1
 ```
 
 还有一条开发期诊断命令，导出三张整窗快照（参数面板顶部 / 滚到底 / 数字框 4 倍放大），核对自绘控件：
@@ -130,7 +153,8 @@ WatermarkTool.exe --uishot <输出目录>
 [OK] output-path 不覆盖原件 / 同名加序号 / 后缀净化
 [OK] dlp-release 明文即刻清除 / 计数回退 / 普通路径是空操作
 [OK] batch-cancel 预取消 → Cancelled / 无成功 / 无产物
-总计 9 项 | 失败 0 项
+[OK] pdf-open-error PdfException（非口令失败不再误报「该 PDF 设有打开口令」）
+总计 10 项 | 失败 0 项
 [SELFTEST] PASS
 
 [UITEST] PASS  预览 + 调参无空白帧 + 批处理 + 单按钮状态切换链路通过（图片与 3 页 PDF 各跑一次）
@@ -138,6 +162,9 @@ WatermarkTool.exe --uishot <输出目录>
            处理中主按钮=取消处理 命令=CancelCommand；结束后按钮恢复=True
 [UISHOT] ui_top.png / ui_bottom.png / ui_field.png：进度条与输出目录行已消失；底部只剩一个主按钮（无文件时为灰底禁用态「开始添加水印」，与 BtnSecondary 禁用态同色），独立取消按钮已移除；右侧空态改为贴边撑满的虚线放置区（不再是居中白卡片），底色与画布一致，内含放大的「文档＋加号」图标、7 个支持格式徽章与「选择文件」CTA；文件列表空态提示正常；ui_field.png 为数字框 4 倍放大图，可见紧凑堆叠的步进三角与竖分隔线；圆盘 / 色板 / 滑块 / 主按钮四态正常
 [UIBUSY] ui_busy.png：处理中主按钮变红底白字「取消处理」且可点，无第二个取消按钮；状态点为蓝、状态文字「正在处理…」，参数面板灰化冻结
+[ONEFILE] PASS  单文件 exe 17.69 MB，空目录旁挂文件=0；10/10 自检含 pdf / rotate90 / rotate270 / pdf-open-error 全绿
+           单文件 exe 亦通过 PNG + 3 页 PDF 双 --uitest（预览、调参无空白帧、单按钮状态机、产物落盘）
+           启动开销：单文件 2.12 / 2.13 / 2.16 s，目录版 2.17 / 2.16 / 2.06 s（端到端自检，无统计差异）
 ```
 
 ---
@@ -148,7 +175,7 @@ WatermarkTool.exe --uishot <输出目录>
 WatermarkTool.sln
 Directory.Build.props                   版本 / 程序集元数据 / 告警收敛 / 依赖锁定
 LICENSE / CHANGELOG.md / .gitignore
-.github/workflows/build.yml              CI：锁定还原 + Release 构建 + SmokeTest
+.github/workflows/build.yml              CI：锁定还原 + Release 构建 + XAML 键校验 + SmokeTest + 单文件验收
 （src 与 tools 下每个项目各有一份 packages.lock.json）
 ├─ src/
 │  ├─ WatermarkTool.Core/                 业务逻辑，纯类库，不引用 WPF
@@ -166,7 +193,8 @@ LICENSE / CHANGELOG.md / .gitignore
 │  │  ├─ Caching/SizedLru.cs            带字节预算的 LRU
 │  │  ├─ Logging/Log.cs                 分进程日志 + 轮转
 │  │  └─ Diagnostics/SelfTest.cs        无界面自检
-│  └─ WatermarkTool.App/                WPF 界面
+│  └─ WatermarkTool.App/                WPF 界面（构建时被 Costura 织成单文件 exe）
+│     ├─ FodyWeavers.xml(.xsd)           IL 织入配置：嵌入托管 dll + costura_win_x64 原生库
 │     ├─ App.xaml(.cs)                  入口、DPI、异常兜底、自检分支
 │     ├─ Theme/Tokens.xaml              设计令牌（色值/字号/圆角/间距）
 │     │  └─ Controls.xaml               按钮四态/滚动条/输入框/下拉/列表样式
@@ -178,10 +206,11 @@ LICENSE / CHANGELOG.md / .gitignore
 │     ├─ Infrastructure/                ObservableObject / RelayCommand / BitmapBridge
 │     └─ Assets/                         app.ico、app_256.png（沿用原项目资源）
 ├─ tools/
-│  ├─ SmokeTest/                        控制台冒烟入口（跑 9 项核心自检）
+│  ├─ SmokeTest/                        控制台冒烟入口（跑 10 项核心自检）
 │  ├─ Spike/                            技术验证（ImageSharp / GDI+ / PDFsharp / pdfium）
 │  ├─ CheckXamlResources.ps1            校验所有 StaticResource 键都有定义（CI 调用）
-│  └─ Package.ps1                       一键构建并打包 win-x64 发布 zip
+│  ├─ VerifyOneFile.ps1                 单文件空目录验收（自检全绿 + 无旁挂文件，CI 调用）
+│  └─ Package.ps1                       一键构建 + 产出单文件 exe + 调起验收
 └─ docs/
    ├─ 功能对应关系.md                    与原项目的逐项对照
    ├─ AUDIT-2026-12-10.md               全面审计报告（按严重程度）
@@ -257,7 +286,7 @@ LICENSE / CHANGELOG.md / .gitignore
 | PDF 写出 | PyMuPDF `show_pdf_page` | PDFsharp `XImage` + 自动 `/SMask`（文档版本 ≥ 1.4） |
 | 拖拽 | tkinterdnd2 | WPF `AllowDrop` + `DataFormats.FileDrop` |
 | 后台模型 | Tk `after` 轮询队列 | 单工作线程 + `Dispatcher.BeginInvoke` |
-| 打包 | PyInstaller 单文件 | 未提供打包脚本；可用 Costura.Fody / ILMerge 自行合并，或按目录分发 |
+| 打包 | PyInstaller 单文件（运行时自解压到 `%TEMP%\_MEI*`） | **v1.0.1 起同样是单文件**：Costura.Fody 把 11 个托管 dll 与 `pdfium.dll` 嵌入 exe，发一个 exe、零旁挂文件、无需装运行时；按内容哈希复用临时目录，不每次解压（见 §二） |
 | `/Rotate` 页 | 由 PyMuPDF 处理 | **显式补偿**：按 MediaBox 渲染图层、绘制角度 = `WrapDeg(角度 − rotate)`、并对 PDFsharp 的「视觉尺寸坐标系」补 y 偏移（见下） |
 
 > **PDFsharp 1.50 的坑（已修，附自检护栏）**：`PdfPage.Width/Height` 在 `/Rotate 90` 时返回的是
@@ -280,6 +309,9 @@ LICENSE / CHANGELOG.md / .gitignore
 8. 仅在 Windows 上验证（依赖 DPI 感知、GDI+ 与 pdfium 原生库）。
 9. DLP 解密能否成功取决于运行环境（见 §六）。
 10. **带打开口令的 PDF 不支持**：添加时直接拒绝并提示；只设所有者口令的 PDF 不受影响。
+    非口令类失败（native 组件缺失、文件损坏、IO 错误）不会误报成口令问题，会原样上抛真实原因。
+11. 单文件版启动时会在 `%TEMP%\Costura\<内容哈希>\` 释放约 18 MB 依赖并**跨启动复用**；
+    手动删除后下次启动自动重建。企业 DLP / 杀软可能扫描该目录，冷启动偶尔会多花一点时间。
 
 日志在 `%LOCALAPPDATA%\WatermarkTool\logs\`，按进程分文件（`runtime-<pid>.log`），只留最近 5 份，
 未捕获异常另写 `error.log`。
@@ -290,14 +322,15 @@ LICENSE / CHANGELOG.md / .gitignore
 
 | 项 | 值 |
 |---|---|
-| 当前版本 | **v1.0.0**（2026-12-10） |
-| 程序集版本 | 1.0.0.0，唯一真源 `Directory.Build.props` |
+| 当前版本 | **v1.0.1**（2026-12-10） |
+| 程序集版本 | 1.0.1.0，唯一真源 `Directory.Build.props` |
 | 仓库 | https://github.com/Sword6988/watermark-tool-wpf |
 | 许可 | MIT（[LICENSE](LICENSE)） |
-| CI | `.github/workflows/build.yml`：windows-latest + .NET 10 SDK，锁定还原 → Release 构建 → XAML 资源键校验 → SmokeTest，报告上传 artifact |
-| Release 产物 | `WatermarkTool-v1.0.0-win-x64.zip`，由 `tools/Package.ps1` 生成并附到 GitHub Release |
+| CI | `.github/workflows/build.yml`：windows-latest + .NET 10 SDK，锁定还原 → Release 构建 → XAML 资源键校验 → SmokeTest → 单文件空目录验收，报告上传 artifact |
+| Release 产物 | `WatermarkTool-v1.0.1-win-x64.exe`（17.7 MB 单文件），由 `tools/Package.ps1` 生成并附到 GitHub Release；v1.0.0 的目录版 zip 保留在旧 Release 作对照 |
 
-GUI 相关的 `--selftest` / `--uitest` / `--uishot` 需要桌面会话，CI 不跑，按 §三 在本地执行。
+`--uitest` / `--uishot` 需要真实窗口与桌面会话，CI 不跑，按 §三 在本地执行；
+`--selftest` 经 `tools/VerifyOneFile.ps1` 在 CI 里以单文件 exe 形式跑一遍。
 完整变更与审计结论见 [CHANGELOG.md](CHANGELOG.md) 与
 [docs/AUDIT-2026-12-10.md](docs/AUDIT-2026-12-10.md)。
 

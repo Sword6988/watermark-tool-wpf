@@ -1,5 +1,57 @@
 # CHANGELOG
 
+## v1.0.1 — 2026-12-10
+
+**主交付物改为单文件 exe**，对齐原 Python 版「对外只发单文件」的契约。仍是
+C# / WPF / .NET Framework 4.8，未升框架、未改渲染与交互。
+
+### 主要变更
+
+- `Costura.Fody 6.0.0` + `Fody 6.8.2`（`PrivateAssets=all`）把 11 个托管程序集嵌进
+  `WatermarkTool.exe`；`pdfium.dll` 以 `costura_win_x64.` 逻辑名嵌入并在启动时 preload。
+- 关闭 `AutoGenerateBindingRedirects` / `GenerateBindingRedirectsOutputType`，不再生成两个
+  `.config`；4.8 是 CLR v4 就地更新，无 config 正常运行，且避免 bindingRedirect 与资源解析冲突。
+- `FodyWeavers.xml` 开 `CreateTemporaryAssemblies="true"`：PdfiumViewer 依赖
+  `Assembly.Location` 定位原生库，纯内存加载时 `Location` 为空会抛
+  `TypeInitializationException`，PDF 链路直接失败。
+- `tools/Package.ps1` 改为产出 `WatermarkTool-v1.0.1-win-x64.exe`（17.7 MB），不再产出目录版 zip；
+  新增 `tools/VerifyOneFile.ps1`（把 exe 单独拷进空目录跑全链路自检）并接入 CI。
+- 程序集版本统一到 1.0.1 / 1.0.1.0；`packages.lock.json` 锁定新增的 Fody 依赖。
+
+单文件 exe 拷贝到新 Windows 电脑双击即用：零旁挂文件、无需安装运行时（4.8 系统内置）。
+依赖按内容哈希释放到 `%TEMP%\Costura\<hash>\` 并跨启动复用，不每次解压。
+
+### 修复内容
+
+- **PDF 失败误报**：`MediaDocument` 过去把任何 `PdfDocument.Load` 异常都映射成「该 PDF 设有
+  打开口令」。单文件 spike 中 pdfium 初始化失败被误报成密码问题，用户完全被误导。现按异常类型
+  与消息关键词区分，环境 / 文件层失败原样上抛；新增第 10 项 `pdf-open-error` 自检护栏。
+- **审计漏项补记**：v1.0.0 的「构建与发布流程」审计未把「交付形态与原版不对等」列为发现项，
+  见 `docs/AUDIT-2026-12-10.md` 的补记段。
+- 目录版 zip 里路径用反斜杠（`x64\pdfium.dll`）在 Linux 解压会生成带反斜杠的文件名；
+  该 zip 自本版起退出主交付流程，瑕疵随之下线。
+
+### 验证结果
+
+| 项 | 结果 |
+|---|---|
+| `dotnet build WatermarkTool.sln -c Release` | 0 error / 0 warning |
+| `dotnet restore --locked-mode` | PASS |
+| XAML 资源键校验 | PASS：0 缺失 |
+| `SmokeTest.exe` / `--selftest` | 10/10 PASS（新增 `pdf-open-error`） |
+| `tools/VerifyOneFile.ps1` | PASS：空目录旁挂文件 0，10/10，PDF 三项与误报护栏全绿 |
+| `--uitest` | 目录版与**单文件版**各跑 PNG + 3 页 PDF，四轮 PASS |
+| `--uishot` | 4 张快照核对正常 |
+| 启动开销（端到端自检） | 单文件 2.12 / 2.13 / 2.16 s，目录版 2.17 / 2.16 / 2.06 s，无统计差异 |
+| 暂存残留 / 异常日志 | staging 0 条；修复后无新增异常日志（`error.log` 最后一条为 13:55 的 spike 诊断记录，已定位并修复） |
+
+### 已知残留
+
+`%TEMP%\Costura\<hash>\` 会常驻约 18 MB 依赖缓存（可手动删，下次自动重建）；
+ImageSharp 2.1.11 的 NU1902 / NU1903 沿用 v1.0.0 结论，见 README 第一节。
+
+---
+
 ## v1.0.0 — 2026-12-10
 
 C# / WPF / .NET Framework 4.8 重写版的**首个正式 Release**。仓库：

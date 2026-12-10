@@ -36,6 +36,11 @@ jobs:
           & "tools/SmokeTest/bin/Release/net48/SmokeTest.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # 单文件交付验收：exe 单独拷进空目录跑全链路自检，断言 PDF 三项全绿且无旁挂文件
+      - name: Verify single-file exe
+        shell: pwsh
+        run: ./tools/VerifyOneFile.ps1 -ExePath "src/WatermarkTool.App/bin/Release/net48/WatermarkTool.exe"
+
       - name: Upload selftest report
         if: always()
         uses: actions/upload-artifact@v4

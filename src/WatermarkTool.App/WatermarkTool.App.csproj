@@ -10,13 +10,31 @@
     <!-- PdfiumViewer 的原生 DLL 只有 x86_64，必须锁 x64，否则运行期 BadImageFormat -->
     <PlatformTarget>x64</PlatformTarget>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
-    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
+    <!-- 单文件交付：不生成 exe.config / dll.config，CLR 就地使用系统自带 4.8；
+         依赖程序集由 Costura 从嵌入资源解析，bindingRedirect 反而会与之冲突。 -->
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>false</GenerateBindingRedirectsOutputType>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\WatermarkTool.Core\WatermarkTool.Core.csproj" />
+  </ItemGroup>
+
+  <!-- IL 织入：把 Copy Local 的托管程序集嵌进主 exe，运行时从资源加载。
+       Fody 6.8.2 是 Costura.Fody 6.0.0 nuspec 声明的精确依赖版本。 -->
+  <ItemGroup>
+    <PackageReference Include="Fody" Version="6.8.2" PrivateAssets="all" />
+    <PackageReference Include="Costura.Fody" Version="6.0.0" PrivateAssets="all" />
+  </ItemGroup>
+
+  <!-- pdfium.dll 是 native 库，不能靠 AssemblyResolve 加载；Costura 会把它
+       从 costura64 嵌入资源 preload 到临时目录再 LoadLibrary。
+       版本号与 packages.lock.json 中 pdfiumviewer.native 的解析结果一致。 -->
+  <ItemGroup>
+    <EmbeddedResource Include="$(NuGetPackageRoot)pdfiumviewer.native.x86_64.v8-xfa/2018.4.8.256/Build/x64/pdfium.dll">
+      <LogicalName>costura_win_x64.pdfium.dll</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 
   <!-- FolderBrowserDialog 用；PdfiumViewer 也依赖 WinForms 程序集 -->
