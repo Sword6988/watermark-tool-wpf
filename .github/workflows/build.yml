@@ -1,0 +1,45 @@
+name: build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      # 锁定还原：packages.lock.json 与 csproj 不一致时直接失败，杜绝依赖漂移
+      - name: Restore (locked mode)
+        run: dotnet restore WatermarkTool.sln --locked-mode --nologo
+
+      - name: Build Release
+        run: dotnet build WatermarkTool.sln -c Release --no-restore --nologo
+
+      # StaticResource 键拼错只在运行时抛 XamlParseException，编译期未必拦得住
+      - name: Check XAML resource keys
+        shell: pwsh
+        run: ./tools/CheckXamlResources.ps1
+
+      # 控制台自检覆盖 Core 全链路（含 /Rotate 90/270）；GUI 自检需要桌面会话，留本地执行
+      - name: SmokeTest
+        shell: pwsh
+        run: |
+          & "tools/SmokeTest/bin/Release/net48/SmokeTest.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload selftest report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selftest-report
+          path: tools/SmokeTest/bin/Release/net48/selftest-out/selftest_report.txt
+          if-no-files-found: ignore

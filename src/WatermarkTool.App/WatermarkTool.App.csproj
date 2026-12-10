@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>WatermarkTool.App</RootNamespace>
+    <AssemblyName>WatermarkTool</AssemblyName>
+    <!-- PdfiumViewer 的原生 DLL 只有 x86_64，必须锁 x64，否则运行期 BadImageFormat -->
+    <PlatformTarget>x64</PlatformTarget>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\WatermarkTool.Core\WatermarkTool.Core.csproj" />
+  </ItemGroup>
+
+  <!-- FolderBrowserDialog 用；PdfiumViewer 也依赖 WinForms 程序集 -->
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\app.ico" />
+    <Resource Include="Assets\app_256.png" />
+  </ItemGroup>
+
+</Project>

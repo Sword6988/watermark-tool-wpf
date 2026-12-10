@@ -1,0 +1,24 @@
+<Project>
+
+  <!--
+      全解决方案共享的构建元数据。改版本号只改这里：Release 标签 v1.0.0、
+      程序集版本、打包脚本读取的版本必须保持一致。
+  -->
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <Product>图片 / PDF 文字水印工具</Product>
+    <Company>Sword6988</Company>
+    <Copyright>Copyright (c) 2026 Sword6988</Copyright>
+    <LangVersion>latest</LangVersion>
+
+    <!-- ImageSharp 2.1.11 的已知告警是 net48 上无法升级的残留风险（见 README 第一节）。
+         只屏蔽这两条，其余 NuGet 告警必须照常暴露，不能 blanket NoWarn。 -->
+    <NoWarn>$(NoWarn);NU1902;NU1903</NoWarn>
+
+    <!-- 生成 packages.lock.json，CI 用锁定模式还原，避免依赖漂移。 -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+</Project>

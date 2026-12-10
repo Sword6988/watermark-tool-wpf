@@ -1,0 +1,30 @@
+# 生成物
+[Bb]in/
+[Oo]bj/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+
+# 自检 / 诊断临时产物
+_smoke/
+_uitest/
+_diag/
+selftest-out/
+*.part
+selftest_report.txt
+uitest_report.txt
+
+# 日志
+*.log
+
+# 解密明文只应存在于系统临时目录，仓库里绝不留
+plaintext/
+
+# WorkBuddy 本地项目数据：含工作日志与本机绝对路径，属于本机私有内容，不入库
+.workbuddy/
+
+# 发布打包产物
+artifacts/
+*.zip

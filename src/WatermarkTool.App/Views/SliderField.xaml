@@ -1,0 +1,72 @@
+<UserControl x:Class="WatermarkTool.App.Views.SliderField"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ctl="clr-namespace:WatermarkTool.App.Controls"
+             SnapsToDevicePixels="True"
+             Focusable="False">
+
+    <!--
+        「标签 + 数字框 + 滑块 / 圆盘（+ 提示行）」的组合字段。
+        对应原版 wm/ui/theme.py::SliderField：
+          * 单位并入字段名（如「旋转角度 (°)」），不单挂尾部单位标签；
+          * 数字框右缘的步进三角常驻显示，不随悬停显隐；
+          * 非法输入：红框 + 红字提示，1200ms 后自动复原；
+          * 越界输入钳到最近边界，**角度例外**（循环量，走取模归一）。
+        美化：数字框与下拉框同高 32、圆角统一、数值加粗，滑块上间距 10。
+    -->
+
+    <StackPanel>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <TextBlock x:Name="LabelText"
+                       Grid.Column="0"
+                       Style="{StaticResource FieldLabel}"
+                       VerticalAlignment="Center" />
+
+            <Border x:Name="EntryBox"
+                    Grid.Column="1"
+                    Height="{StaticResource ControlH}"
+                    CornerRadius="{StaticResource RadiusMd}"
+                    BorderThickness="1"
+                    BorderBrush="{StaticResource FieldLineBrush}"
+                    Background="{StaticResource PanelBrush}"
+                    HorizontalAlignment="Right"
+                    SnapsToDevicePixels="True">
+                <StackPanel Orientation="Horizontal">
+                    <TextBox x:Name="Entry"
+                             Width="52"
+                             TextAlignment="Right"
+                             VerticalContentAlignment="Center"
+                             Padding="8,0,6,0"
+                             FontSize="{StaticResource FontMd}"
+                             FontWeight="SemiBold"
+                             Foreground="{StaticResource TextBrush}"
+                             CaretBrush="{StaticResource AccentBrush}"
+                             SelectionBrush="{StaticResource AccentDimBrush}"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             BorderBrush="Transparent"
+                             Focusable="True" />
+                    <ctl:Stepper x:Name="Spin" Width="22" Margin="0,0,2,0" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <ctl:FlatSlider x:Name="Slider"
+                        Margin="0,10,0,0"
+                        HorizontalAlignment="Stretch" />
+
+        <ctl:AngleDial x:Name="Dial"
+                       Margin="0,10,0,0"
+                       Visibility="Collapsed" />
+
+        <TextBlock x:Name="Hint"
+                   Style="{StaticResource HintText}"
+                   Visibility="Collapsed" />
+    </StackPanel>
+
+</UserControl>
