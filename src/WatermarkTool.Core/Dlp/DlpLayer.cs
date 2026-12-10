@@ -124,6 +124,10 @@ namespace WatermarkTool.Core.Dlp
                     using (var doc = PdfiumViewer.PdfDocument.Load(path))
                         return doc.PageCount > 0;
                 }
+                // BigTIFF 在 ImageSharp 2.1.11 上会死循环（见 ImageIO.IsBigTiff）：
+                // 探测阶段同样不能把它喂给解码器，直接判为「打不开」。
+                if (Media.ImageIO.IsBigTiff(path)) return false;
+
                 using (var image = SixLabors.ImageSharp.Image.Load(path))
                     return image.Width > 0;
             }

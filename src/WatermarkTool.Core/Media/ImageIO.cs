@@ -54,8 +54,43 @@ namespace WatermarkTool.Core.Media
             public Size PixelSize;
         }
 
+        /// <summary>
+        /// BigTIFF（64 位偏移的 TIFF 扩展，魔数 <c>0x2B</c>）在 ImageSharp 2.1.11 的解码器里
+        /// 有「IFD 条目数按 64 位读取、截断后既不推进流也不退出循环」的死循环
+        /// （GHSA-wmxv-xphr-5c9g / CVE-2026-106116，修复版 3.2.0 无 net48 程序集）。
+        /// 实测一个 24 字节的畸形 BigTIFF 就能让 <c>Image.Load</c> 无限期不返回；
+        /// 解码发生在重试循环内部，取消令牌插不进去，界面表现为卡死。
+        ///
+        /// 只能按魔数在入口挡掉：扫描仪 / 相机 / 系统打印基本不产 BigTIFF（单文件 &lt; 4 GB
+        /// 的经典 TIFF 足够覆盖），代价接近零。
+        /// </summary>
+        public static bool IsBigTiff(string path)
+        {
+            try
+            {
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                           FileShare.ReadWrite | FileShare.Delete))
+                {
+                    var head = new byte[4];
+                    if (stream.Read(head, 0, head.Length) < head.Length) return false;
+                    return (head[0] == 0x49 && head[1] == 0x49 && head[2] == 0x2B && head[3] == 0x00)
+                           || (head[0] == 0x4D && head[1] == 0x4D && head[2] == 0x00 && head[3] == 0x2B);
+                }
+            }
+            catch
+            {
+                // 读不了就不下结论：让下游按原样尝试并抛它自己的错误
+                return false;
+            }
+        }
+
         public static LoadedImage Load(string path)
         {
+            if (IsBigTiff(path))
+                throw new NotSupportedException(
+                    "不支持 BigTIFF（64 位 TIFF 扩展）：当前 .NET Framework 版的解码器对该格式存在死循环缺陷，" +
+                    "请另存为普通 TIFF 或 PNG 后重试");
+
             using (var image = SixLabors.ImageSharp.Image.Load<Rgba32>(path))
             {
                 var meta = new ImageMeta();

@@ -1,5 +1,37 @@
 # CHANGELOG
 
+## v1.0.2 — 2026-12-10
+
+**修掉一条真实的本地 DoS 通道：BigTIFF 输入会让解码线程永不返回。** 未改框架、未改渲染与交互。
+
+### 修复内容
+
+- `CVE-2026-106116`（`GHSA-wmxv-xphr-5c9g`，中危）：ImageSharp 2.1.11 的 BigTIFF 解码器
+  按 64 位读取 IFD 条目数，条目数据被截断时既不推进流也不退出循环。实测把 **24 字节**的
+  畸形 BigTIFF 喂给 `Image.Load`，8 秒内不返回（进程被 `timeout` 杀掉，exit=124）。
+  本项目 `ImageIO.Load` 直接走 `Image.Load<Rgba32>(path)`，用户打开这样的文件就会让批处理线程
+  空转；解码在重试循环内部，**取消令牌插不进去**，界面表现为卡死。
+  同一批 2026 年公告的其余三条（`CVE-2026-106113` 直方图均衡越界写、`CVE-2026-106110`
+  TIFF CCITT T4 编码越界、`CVE-2026-106114` ICC CLUT 超大分配）逐条核对代码后确认不可达，
+  依据见 README §一。
+- 修法：`ImageIO.IsBigTiff()` 读前 4 字节按魔数判断（`II+\0` / `MM\0+`），`ImageIO.Load` 在
+  解码前直接抛 `NotSupportedException` 并提示另存为普通 TIFF / PNG；`DlpLayer.ProbeReadable`
+  同步加挡，避免 DLP 探测阶段把同一个文件喂进解码器。经典 TIFF（`II*\0` / `MM\0*`）不受影响。
+  代价是**不再支持 BigTIFF 输入**，已写入 README §八第 12 条。
+
+### 自检与验收
+
+- 新增第 12 项 `bigtiff-reject`：写一个 24 字节 BigTIFF，断言魔数识别、`NotSupportedException`、
+  拒绝耗时 < 3 s（实测 0 ms），并反向断言普通 TIFF 仍可读 —— 防止魔数嗅探写宽了误杀正常文件。
+- `VerifyOneFile.ps1` 的 `[OK]` 项数下限 11 → 12，必需键增加 `[OK] bigtiff-reject`。
+- `SmokeTest.exe` / `--selftest` 12/12 PASS，Release 构建 0 warning / 0 error。
+
+### 文档订正
+
+- README §一 原文写「这些公告的触发路径都不可达」，对 `CVE-2026-106116` 是错的：该条可通过
+  普通 `Image.Load` 触发。已按实测结果改写为「三条不可达 + 一条可达但已按魔数拒绝」，并补上
+  触发条件、实测数据与代价说明。
+
 ## v1.0.1 — 2026-12-10
 
 **主交付物改为单文件 exe**，对齐原 Python 版「对外只发单文件」的契约。仍是

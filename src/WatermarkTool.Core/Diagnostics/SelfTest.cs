@@ -380,6 +380,47 @@ namespace WatermarkTool.Core.Diagnostics
                 Check("pdf-password", false, ex.GetType().Name + "：" + ex.Message);
             }
 
+            // 12) BigTIFF 必须在入口被拒：ImageSharp 2.1.11 对该格式有「IFD 条目数不推进」
+            // 的死循环（GHSA-wmxv-xphr-5c9g），24 字节的畸形文件就能让解码线程永不返回，
+            // 而解码发生在重试循环内部，取消令牌插不进去 —— 表现为界面卡死。
+            // 反向断言同样重要：普通 TIFF 不能被这条魔数嗅探误杀。
+            try
+            {
+                var tiDir = Path.Combine(outDir, "tiff-guard");
+                Directory.CreateDirectory(tiDir);
+
+                var bad = Path.Combine(tiDir, "bigtiff.tif");
+                var bytes = new byte[24];
+                bytes[0] = 0x49; bytes[1] = 0x49; bytes[2] = 0x2B; bytes[3] = 0x00; // II + 43
+                bytes[4] = 0x08; bytes[5] = 0x00;                                   // 8 字节偏移
+                BitConverter.GetBytes((ulong)16).CopyTo(bytes, 8);                  // 首个 IFD 偏移
+                BitConverter.GetBytes(5000000000UL).CopyTo(bytes, 16);              // 失控的条目数
+                File.WriteAllBytes(bad, bytes);
+
+                var sniffed = ImageIO.IsBigTiff(bad);
+                Exception captured = null;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                try { ImageIO.Load(bad); }
+                catch (Exception ex) { captured = ex; }
+                sw.Stop();
+
+                // 正常 tiff 仍要能读：魔数嗅探只认 0x2B，经典 TIFF 头是 0x2A
+                var good = MediaCatalog.UniquePath(Path.Combine(tiDir, "normal.tif"));
+                var canvas = new RgbaImage(40, 30).Fill(Color.White);
+                using (var img = canvas.ToImageSharp()) img.Save(good);
+                var goodRead = ImageIO.Load(good);
+                var goodOk = !ImageIO.IsBigTiff(good) && goodRead.Image.Width == 40;
+
+                Check("bigtiff-reject",
+                    sniffed && goodOk && captured is NotSupportedException && sw.ElapsedMilliseconds < 3000,
+                    "魔数识别=" + sniffed + " 拒绝=" + (captured == null ? "未拒绝" : captured.GetType().Name) +
+                    " 耗时=" + sw.ElapsedMilliseconds + "ms 普通TIFF可读=" + goodOk);
+            }
+            catch (Exception ex)
+            {
+                Check("bigtiff-reject", false, ex.GetType().Name + "：" + ex.Message);
+            }
+
             var passed = lines.Count(l => l.StartsWith("[OK]", StringComparison.Ordinal));
             lines.Add(string.Empty);
             lines.Add("总计 " + (passed + failures.Count) + " 项 | 失败 " + failures.Count + " 项");

@@ -42,10 +42,10 @@ if (Test-Path $report) { $text = Get-Content $report -Raw -Encoding UTF8 }
 # Adding new cases is fine (the floor only grows when we deliberately raise it).
 $okCount = ([regex]::Matches($text, '\[OK\]')).Count
 $failCount = ([regex]::Matches($text, '\[FAIL\]')).Count
-$expectedItems = 11
+$expectedItems = 12
 $ok = ($exit -eq 0) -and $text.Contains('[SELFTEST] PASS') -and ($failCount -eq 0) -and ($okCount -ge $expectedItems)
 foreach ($key in @('[OK] pdf ', '[OK] pdf-rotate90', '[OK] pdf-rotate270',
-                   '[OK] pdf-open-error', '[OK] pdf-password')) {
+                   '[OK] pdf-open-error', '[OK] pdf-password', '[OK] bigtiff-reject')) {
     if (-not $text.Contains($key)) { $ok = $false }
 }
 

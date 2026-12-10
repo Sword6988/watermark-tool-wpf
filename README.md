@@ -1,6 +1,6 @@
 # 图片 / PDF 文字水印工具（C# + WPF / .NET Framework 4.8 重写版）
 
-> **版本 v1.0.1**（2026-12-10） · 仓库
+> **版本 v1.0.2**（2026-12-10） · 仓库
 > [Sword6988/watermark-tool-wpf](https://github.com/Sword6988/watermark-tool-wpf) ·
 > 许可 [MIT](LICENSE) · 变更记录 [CHANGELOG.md](CHANGELOG.md) ·
 > 全面审计 [docs/AUDIT-2026-12-10.md](docs/AUDIT-2026-12-10.md)
@@ -52,10 +52,19 @@ NuGet 依赖（由 `WatermarkTool.Core.csproj` 统一管理，还原时自动下
 - 上述 2026 年公告的修复版是 `3.2.0` / `4.1.2`，但这两个版本**不提供 net48 可用的程序集**
   （已实测：引用 3.2.0 的 net48 项目编译期找不到 `SixLabors` 命名空间），
   所以 **.NET Framework 4.8 无法升级到修复版**；
-- 本项目**从不调用** `HistogramEqualization()` / `AdaptiveHistogramEqualization()`，
-  也**不做 1-bit 窄 TIFF 的 CCITT T4 编码**（输出 TIFF 走默认编码器），这些公告的触发路径都不可达；
-- 结论：残留风险限于「处理**不可信的、特制的** TIFF 输入」时理论上的拒绝服务 / 进程终止。
-  工具定位是本地扫描件 / 照片 / PDF 批处理，不接受网络上传。若你的安全基线要求彻底消除，
+- 本项目**从不调用** `HistogramEqualization()` / `AdaptiveHistogramEqualization()`（对应
+  `CVE-2026-106113`，越界写），也**不做 1-bit 窄 TIFF 的 CCITT T4 编码**（对应 `CVE-2026-106110`：
+  输出恒为新建的 `Rgba32` 图 + 默认 `TiffEncoder`，不继承源图的 `BitsPerPixel` / `Compression`），
+  这两条**触发路径不可达**；ICC 那条（`CVE-2026-106114`）需要访问 `IccProfile.Entries`，
+  本项目只透传 profile 对象、不枚举条目，影响也仅一次约 115 MB 的瞬时分配。
+- **唯一可达的是 `CVE-2026-106116`**：BigTIFF 的 64 位 IFD 条目数在截断后既不推进流也不退出
+  循环，实测一个 **24 字节**的畸形 BigTIFF 就能让 `Image.Load` 无限期不返回（解码在重试循环
+  内部，取消令牌插不进去，界面表现为卡死）。net48 升不了级，只能按魔数在入口挡掉：
+  `ImageIO.IsBigTiff()` 只放行经典 TIFF 的 `II*\0` / `MM\0*`，`0x2B` 的 BigTIFF 直接
+  `NotSupportedException` 并提示另存为普通 TIFF / PNG（自检第 12 项 `bigtiff-reject` 守着）。
+  代价是**不支持 BigTIFF 输入**（扫描仪 / 相机 / 系统打印基本不产出该格式，见 §八第 12 条）。
+- 结论：在本工具的使用方式下（本地扫描件 / 照片 / PDF 批处理，不接受网络上传、不加载不可信
+  TIFF），上述公告均已无可用触发路径。若你的安全基线要求连「库层漏洞代码存在」都不接受，
   唯一办法是把整个项目迁到 .NET 6/8+ 并升级 ImageSharp —— 那就不再是 `.NET Framework 4.8` 重写了。
 
 四个项目由 `Directory.Build.props` 统一只屏蔽 `NU1902;NU1903` 两条已知告警
@@ -84,7 +93,7 @@ powershell -ExecutionPolicy Bypass -File tools\VerifyOneFile.ps1
 ```
 
 构建产物：`src\WatermarkTool.App\bin\Release\net48\WatermarkTool.exe`（已是织入后的单文件）。
-发布产物：`artifacts\WatermarkTool-v1.0.1-win-x64.exe`（约 17.7 MB），**发这一个文件即可**。
+发布产物：`artifacts\WatermarkTool-v1.0.2-win-x64.exe`（约 17.7 MB），**发这一个文件即可**。
 v1.0.0 的目录版 zip 保留在旧 Release 作对照，v1.0.1 起不再产出 zip。
 版本号唯一真源是 `Directory.Build.props`：`tools\Package.ps1` 直接读取其中的
 `<Version>` 拼出产物名，不需要另行同步；升版时只需同步 `CHANGELOG.md` 与 Release 标签。
@@ -121,7 +130,7 @@ WatermarkTool.exe D:\扫描件\a.pdf D:\照片
 ## 三、自检（五条通道，全部可无人值守）
 
 ```bat
-:: 1) 核心链路（不开窗口）：11 项，见下方验证结果
+:: 1) 核心链路（不开窗口）：12 项，见下方验证结果
 tools\SmokeTest\bin\Release\net48\SmokeTest.exe <输出目录>
 
 :: 2) 应用自检（走 App.xaml 资源字典 + SelfTest）
@@ -132,7 +141,7 @@ WatermarkTool.exe --selftest
 WatermarkTool.exe --uitest <一个图片或 PDF 的绝对路径>
 :: 报告：%TEMP%\WatermarkTool\uitest\uitest_report.txt，退出码 0 = PASS
 
-:: 4) 单文件交付验收：exe 单独拷进空目录跑自检，断言 11 项全绿、发布目录无 config、旁挂文件数为 0
+:: 4) 单文件交付验收：exe 单独拷进空目录跑自检，断言 12 项全绿、发布目录无 config、旁挂文件数为 0
 powershell -ExecutionPolicy Bypass -File tools\VerifyOneFile.ps1
 ```
 
@@ -161,7 +170,8 @@ WatermarkTool.exe --uishot <输出目录>
 [OK] batch-cancel 预取消 → Cancelled / 无成功 / 无产物
 [OK] pdf-open-error PdfException（非口令失败不再误报「该 PDF 设有打开口令」）
 [OK] pdf-password 真口令=友好拒绝 仅所有者口令页数=1 该 PDF 已加密=True
-总计 11 项 | 失败 0 项
+[OK] bigtiff-reject 魔数识别=True 拒绝=NotSupportedException 耗时=0ms 普通TIFF可读=True
+总计 12 项 | 失败 0 项
 [SELFTEST] PASS
 
 [UITEST] PASS  预览 + 调参无空白帧 + 批处理 + 单按钮状态切换链路通过（图片与 3 页 PDF 各跑一次）
@@ -169,7 +179,7 @@ WatermarkTool.exe --uishot <输出目录>
            处理中主按钮=取消处理 命令=CancelCommand；结束后按钮恢复=True
 [UISHOT] ui_top.png / ui_bottom.png / ui_field.png：进度条与输出目录行已消失；底部只剩一个主按钮（无文件时为灰底禁用态「开始添加水印」，与 BtnSecondary 禁用态同色），独立取消按钮已移除；右侧空态改为贴边撑满的虚线放置区（不再是居中白卡片），底色与画布一致，内含放大的「文档＋加号」图标、7 个支持格式徽章与「选择文件」CTA；文件列表空态提示正常；ui_field.png 为数字框 4 倍放大图，可见紧凑堆叠的步进三角与竖分隔线；圆盘 / 色板 / 滑块 / 主按钮四态正常
 [UIBUSY] ui_busy.png：处理中主按钮变红底白字「取消处理」且可点，无第二个取消按钮；状态点为蓝、状态文字「正在处理…」，参数面板灰化冻结
-[ONEFILE] PASS  单文件 exe，空目录旁挂文件=0、发布目录 config=0；11/11 自检含 pdf / rotate90 / rotate270 / pdf-open-error / pdf-password 全绿
+[ONEFILE] PASS  单文件 exe，空目录旁挂文件=0、发布目录 config=0；12/12 自检含 pdf / rotate90 / rotate270 / pdf-open-error / pdf-password / bigtiff-reject 全绿
            单文件 exe 亦通过 PNG + 3 页 PDF 双 --uitest（预览、调参无空白帧、单按钮状态机、产物落盘）
            启动开销：未做纯启动专项测量；端到端自检 单文件 2.12 / 2.13 / 2.16 s，目录版 2.17 / 2.16 / 2.06 s，未观察到可感知差异
            机制证据：跨启动复用实测（临时目录内程序集时间戳不变），不每次解压
@@ -214,7 +224,7 @@ LICENSE / CHANGELOG.md / .gitignore
 │     ├─ Infrastructure/                ObservableObject / RelayCommand / BitmapBridge
 │     └─ Assets/                         app.ico、app_256.png（沿用原项目资源）
 ├─ tools/
-│  ├─ SmokeTest/                        控制台冒烟入口（跑 11 项核心自检）
+│  ├─ SmokeTest/                        控制台冒烟入口（跑 12 项核心自检）
 │  ├─ Spike/                            技术验证（ImageSharp / GDI+ / PDFsharp / pdfium）
 │  ├─ CheckXamlResources.ps1            校验所有 StaticResource 键都有定义（CI 调用）
 │  ├─ VerifyOneFile.ps1                 单文件空目录验收（自检全绿 + 无旁挂文件，CI 调用）
@@ -305,7 +315,7 @@ LICENSE / CHANGELOG.md / .gitignore
 
 ---
 
-## 八、已知限制（沿用原版，C# 版无新增）
+## 八、已知限制（1–11 沿用原版，12 为 C# 版新增）
 
 1. 多帧图片（动画 GIF / 多页 TIFF）只处理首帧，输出单帧文件，日志标注「仅首帧（共 N 帧）」。
 2. 相邻水印可见空隙「不小于」`边距 × 2`，实际按整轴均分只会略大（最多 `(k+1)/k` 倍）。
@@ -323,6 +333,11 @@ LICENSE / CHANGELOG.md / .gitignore
     手动删除后下次启动自动重建。企业 DLP / 杀软可能扫描该目录，冷启动偶尔会多花一点时间。
     启动开销尚无纯启动专项测量，见 §二。
 
+12. **不支持 BigTIFF（64 位 TIFF 扩展）**：v1.0.2 起按魔数在入口拒绝并提示另存为普通 TIFF / PNG。
+    原因是 ImageSharp 2.1.11 的 BigTIFF 解码器存在 IFD 条目数不推进的死循环
+    （`CVE-2026-106116`，24 字节的畸形文件即可让解码永不返回，取消无效），而 net48 无法升级到
+    修复版。经典 TIFF（单文件 < 4 GB）不受影响。
+
 日志在 `%LOCALAPPDATA%\WatermarkTool\logs\`，按进程分文件（`runtime-<pid>.log`），只留最近 5 份，
 未捕获异常另写 `error.log`。
 
@@ -332,12 +347,12 @@ LICENSE / CHANGELOG.md / .gitignore
 
 | 项 | 值 |
 |---|---|
-| 当前版本 | **v1.0.1**（2026-12-10） |
-| 程序集版本 | 1.0.1.0，唯一真源 `Directory.Build.props` |
+| 当前版本 | **v1.0.2**（2026-12-10） |
+| 程序集版本 | 1.0.2.0，唯一真源 `Directory.Build.props` |
 | 仓库 | https://github.com/Sword6988/watermark-tool-wpf |
 | 许可 | MIT（[LICENSE](LICENSE)） |
 | CI | `.github/workflows/build.yml`：windows-latest + .NET 10 SDK，锁定还原 → Release 构建 → XAML 资源键校验 → SmokeTest → 单文件空目录验收，报告上传 artifact |
-| Release 产物 | `WatermarkTool-v1.0.1-win-x64.exe`（17.7 MB 单文件），由 `tools/Package.ps1` 生成并附到 GitHub Release；v1.0.0 的目录版 zip 保留在旧 Release 作对照 |
+| Release 产物 | `WatermarkTool-v1.0.2-win-x64.exe`（17.7 MB 单文件），由 `tools/Package.ps1` 生成并附到 GitHub Release；v1.0.0 的目录版 zip 保留在旧 Release 作对照 |
 
 `--uitest` / `--uishot` 需要真实窗口与桌面会话，CI 不跑，按 §三 在本地执行；
 `--selftest` 经 `tools/VerifyOneFile.ps1` 在 CI 里以单文件 exe 形式跑一遍。
