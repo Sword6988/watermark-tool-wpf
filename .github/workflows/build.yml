@@ -29,12 +29,40 @@ jobs:
         shell: pwsh
         run: ./tools/CheckXamlResources.ps1
 
-      # 控制台自检覆盖 Core 全链路（含 /Rotate 90/270）；GUI 自检需要桌面会话，留本地执行
+      # 控制台自检覆盖 Core 全链路（含 /Rotate 90/270）
       - name: SmokeTest
         shell: pwsh
         run: |
           & "tools/SmokeTest/bin/Release/net48/SmokeTest.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # GUI 自检的无头模式：不建 HWND，只跑布局 + RenderTargetBitmap，无桌面会话的 runner 也能跑。
+      # 覆盖不到窗口 chrome / DPI 感知 / 合成器 / 命中测试 —— 那部分仍靠发版前本地跑一次真窗口版。
+      - name: UI test (headless)
+        shell: pwsh
+        run: |
+          $exe = "src/WatermarkTool.App/bin/Release/net48/WatermarkTool.exe"
+          & $exe --selftest
+          if ($LASTEXITCODE -ne 0) { throw "selftest 退出码 $LASTEXITCODE" }
+          $png = Join-Path $env:TEMP "WatermarkTool/selftest/中文 目录/测试图.png"
+          if (-not (Test-Path $png)) { throw "缺少输入图：$png" }
+          & $exe --uitest --headless $png
+          if ($LASTEXITCODE -ne 0) { throw "uitest --headless 退出码 $LASTEXITCODE" }
+          Get-Content (Join-Path $env:TEMP "WatermarkTool/uitest/uitest_report.txt")
+          & $exe --uishot --headless (Join-Path $env:TEMP "WatermarkTool/uishot")
+          if ($LASTEXITCODE -ne 0) { throw "uishot --headless 退出码 $LASTEXITCODE" }
+          # 产物统一收到工作区，方便上传（artifact 路径不支持环境变量展开）
+          New-Item -ItemType Directory -Force "ui-out" | Out-Null
+          Copy-Item (Join-Path $env:TEMP "WatermarkTool/uitest/*") "ui-out" -Force
+          Copy-Item (Join-Path $env:TEMP "WatermarkTool/uishot/*") "ui-out" -Force
+
+      - name: Upload UI artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-headless
+          path: ui-out/*
+          if-no-files-found: ignore
 
       # 单文件交付验收：exe 单独拷进空目录跑全链路自检，断言 PDF 三项全绿且无旁挂文件
       - name: Verify single-file exe

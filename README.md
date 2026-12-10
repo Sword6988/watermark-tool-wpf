@@ -140,6 +140,8 @@ WatermarkTool.exe --selftest
 :: 3) 端到端界面自检：真窗口 → 加文件 → 首帧 → 改参数验证「调参无空白帧」→ 批处理 → 检查产物
 WatermarkTool.exe --uitest <一个图片或 PDF 的绝对路径>
 :: 报告：%TEMP%\WatermarkTool\uitest\uitest_report.txt，退出码 0 = PASS
+:: 加 --headless 则不建 HWND（只跑布局 + RenderTargetBitmap），无桌面会话的 CI 也能跑：
+WatermarkTool.exe --uitest --headless <同上>
 
 :: 4) 单文件交付验收：exe 单独拷进空目录跑自检，断言 12 项全绿、发布目录无 config、旁挂文件数为 0
 powershell -ExecutionPolicy Bypass -File tools\VerifyOneFile.ps1
@@ -149,7 +151,13 @@ powershell -ExecutionPolicy Bypass -File tools\VerifyOneFile.ps1
 
 ```bat
 WatermarkTool.exe --uishot <输出目录>
+WatermarkTool.exe --uishot --headless <输出目录>   :: 无头版，CI 用
 ```
+
+`--headless` 覆盖布局、数据绑定、预览与批处理状态流转，**覆盖不到**窗口 chrome、DPI 感知、
+合成器与真实命中测试 —— 发版前仍要在真实桌面上跑一次不带 `--headless` 的版本，两者互补。
+CI（`.github/workflows/build.yml`）跑的是无头版，产物 `ui_busy.png` / `ui_top.png` /
+`ui_bottom.png` 随 `ui-headless` artifact 上传。
 
 `--uishot` 导出的三张真实窗口快照放在 [docs/preview/](docs/preview/)：
 `ui_top.png`（参数面板顶部）、`ui_bottom.png`（滚到底，可看角度圆盘与 6 色块）、
@@ -332,6 +340,11 @@ LICENSE / CHANGELOG.md / .gitignore
     **每个 exe 版本各占一个目录，旧版本不会自动清理**（本机两个版本累计实测 38 MB），
     手动删除后下次启动自动重建。企业 DLP / 杀软可能扫描该目录，冷启动偶尔会多花一点时间。
     启动开销尚无纯启动专项测量，见 §二。
+    启动时会把该目录（含已存在的哈希子目录）的 ACL 收紧为「当前用户 + SYSTEM +
+    Administrators」并**断开继承**，新建的版本目录随之继承这套规则；若 `TEMP` 不在
+    `%LOCALAPPDATA%` 下（共享可写目录），日志会记一条 WARN。默认 `%TEMP%` 本就只有当前用户
+    可写，这层是补配置异常的漏。**同账号多人共用 / 管理员攻击者不在此防护范围**——那种场景
+    攻击者能直接改 exe，只能靠 Authenticode 签名 + WDAC / AppLocker 白名单。
 
 12. **不支持 BigTIFF（64 位 TIFF 扩展）**：v1.0.2 起按魔数在入口拒绝并提示另存为普通 TIFF / PNG。
     原因是 ImageSharp 2.1.11 的 BigTIFF 解码器存在 IFD 条目数不推进的死循环

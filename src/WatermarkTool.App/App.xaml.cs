@@ -41,6 +41,10 @@ namespace WatermarkTool.App
 
             Log.Info("[app] 启动，参数=" + string.Join(" ", e.Args));
 
+            // Costura 的释放目录继承 %TEMP% 的 ACL：共享 TEMP 上收紧一次，并把共享配置写进日志。
+            // 失败只记 WARN，绝不阻塞启动。
+            WatermarkTool.App.Services.TempDirGuard.Run();
+
             DispatcherUnhandledException += (_, args) =>
             {
                 Log.Error("[app] UI 线程未捕获异常", args.Exception);
@@ -68,9 +72,10 @@ namespace WatermarkTool.App
 
             // 端到端界面自检：真的建窗口、真的走一遍预览 + 批处理。
             // 需要消息的 WPF 泵才能跑，所以不能塞进 SmokeTest（控制台）里。
+            // 加 --headless 则不建 HWND（只跑布局 + RenderTargetBitmap），CI 没有桌面会话也能跑。
             if (argv.Any(a => string.Equals(a, "--uitest", StringComparison.OrdinalIgnoreCase)))
             {
-                RunUiTest(argv);
+                RunUiTest(argv, IsHeadless(argv));
                 return;
             }
 
@@ -78,7 +83,7 @@ namespace WatermarkTool.App
             // （参数面板顶部 / 底部），用于核对自绘控件是否真的画出来了。
             if (argv.Any(a => string.Equals(a, "--uishot", StringComparison.OrdinalIgnoreCase)))
             {
-                RunUiShot(argv);
+                RunUiShot(argv, IsHeadless(argv));
                 return;
             }
 
@@ -92,16 +97,20 @@ namespace WatermarkTool.App
             if (files.Length > 0) window.Vm.AddFiles(files);
         }
 
+        private static bool IsHeadless(string[] argv) =>
+            argv.Any(a => string.Equals(a, "--headless", StringComparison.OrdinalIgnoreCase));
+
         private WatermarkTool.App.ViewModels.MainViewModel _uiTestVm;
 
-        private void RunUiShot(string[] argv)
+        private void RunUiShot(string[] argv, bool headless)
         {
             var outDir = argv.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal))
                          ?? Path.Combine(Path.GetTempPath(), "WatermarkTool", "uishot");
             Directory.CreateDirectory(outDir);
             var window = new MainWindow();
             MainWindow = window;
-            window.Show();
+            if (headless) window.LayoutOffscreen(1120, 740);
+            else window.Show();
 
             var step = 0;
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
@@ -116,6 +125,8 @@ namespace WatermarkTool.App
                 else if (step == 2)
                 {
                     window.ScrollParamToEnd();
+                    // 无头模式没有渲染循环，滚动后必须手动跑一次布局，否则快照还是顶部
+                    if (headless) window.UpdateLayout();
                 }
                 else
                 {
@@ -136,7 +147,7 @@ namespace WatermarkTool.App
         /// <c>%TEMP%/WatermarkTool/uitest/uitest_report.txt</c>，退出码 0 = 通过。
         /// 供构建后验收 / CI 使用，不依赖任何人工点击。
         /// </summary>
-        private void RunUiTest(string[] argv)
+        private void RunUiTest(string[] argv, bool headless)
         {
             var src = argv.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal));
             var reportDir = Path.Combine(Path.GetTempPath(), "WatermarkTool", "uitest");
@@ -163,7 +174,9 @@ namespace WatermarkTool.App
 
             var window = new MainWindow();
             MainWindow = window;
-            window.Show();
+            // 无头：只跑布局，不建 HWND；断言全是 VM 级的，窗口只用于承载布局与快照
+            if (headless) window.LayoutOffscreen(1120, 740);
+            else window.Show();
             var vm = window.Vm;
             _uiTestVm = vm;
             lines.Add("源文件=" + src);

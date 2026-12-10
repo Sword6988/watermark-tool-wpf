@@ -12,6 +12,7 @@ _smoke/
 _uitest/
 _diag/
 selftest-out/
+ui-out/
 *.part
 selftest_report.txt
 uitest_report.txt

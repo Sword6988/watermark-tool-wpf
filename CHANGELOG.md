@@ -19,12 +19,27 @@
   同步加挡，避免 DLP 探测阶段把同一个文件喂进解码器。经典 TIFF（`II*\0` / `MM\0*`）不受影响。
   代价是**不再支持 BigTIFF 输入**，已写入 README §八第 12 条。
 
+### 加固与可测性
+
+- **依赖释放目录权限收敛**：`TempDirGuard` 在启动时把 `%TEMP%\Costura` 及已存在的哈希子目录
+  ACL 收紧为「当前用户 + SYSTEM + Administrators」并断开继承，之后新建的版本目录自动继承；
+  `TEMP` 不在 `%LOCALAPPDATA%` 下时记 WARN（配置异常要可见）。失败只 WARN，不阻塞启动。
+  默认 `%TEMP%` 本就只有当前用户可写，这层补的是「TEMP 被 GPO 改到共享目录」的漏；
+  同账号共用 / 管理员攻击者不在此范围，那要靠签名 + WDAC/AppLocker。
+- **界面自检支持无头模式**：`--uitest --headless` / `--uishot --headless` 不创建 HWND，
+  按 1120×740 跑 Measure / Arrange / UpdateLayout，快照改渲染内容根（`RenderTargetBitmap`
+  渲染未 Show 的 Window 只会得到空图）。原实现里所有断言都是 VM 级的（预览帧哈希、
+  `IsLoading` / `IsReady`、`PrimaryButtonText`），桌面依赖是附带而非必需。
+  CI 增加 `UI test (headless)` 步骤并上传 `ui-headless` artifact；真窗口版本仍是发版前的本地门禁。
+
 ### 自检与验收
 
 - 新增第 12 项 `bigtiff-reject`：写一个 24 字节 BigTIFF，断言魔数识别、`NotSupportedException`、
   拒绝耗时 < 3 s（实测 0 ms），并反向断言普通 TIFF 仍可读 —— 防止魔数嗅探写宽了误杀正常文件。
 - `VerifyOneFile.ps1` 的 `[OK]` 项数下限 11 → 12，必需键增加 `[OK] bigtiff-reject`。
 - `SmokeTest.exe` / `--selftest` 12/12 PASS，Release 构建 0 warning / 0 error。
+- 无头 UI 自检：`--uitest --headless`（PNG + 3 页 PDF）与 `--uishot --headless` 均 PASS，
+  快照人工核对与真窗口版一致（红底「取消处理」、单按钮、参数冻结、水印预览正常）。
 
 ### 文档订正
 

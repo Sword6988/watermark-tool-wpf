@@ -7,6 +7,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using WatermarkTool.App.ViewModels;
+using WatermarkTool.Core.Logging;
 using WatermarkTool.Core.Media;
 using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
 
@@ -124,13 +125,58 @@ namespace WatermarkTool.App.Views
         /// <summary>把参数面板滚到底。用于 <c>--uishot</c> 导出下半部分的界面快照。</summary>
         public void ScrollParamToEnd() => ParamScroll.ScrollToEnd();
 
+        private FrameworkElement OffscreenRoot => Content as FrameworkElement;
+
+        /// <summary>
+        /// 无头布局：**不创建 HWND**，按给定尺寸把内容树跑完 Measure / Arrange / UpdateLayout。
+        /// 供 <c>--uitest --headless</c> / <c>--uishot --headless</c> 在没有桌面会话的 CI 里出图 ——
+        /// WPF 的布局与 <see cref="RenderTargetBitmap"/> 不依赖显示设备，只有 Window 自身需要。
+        /// 覆盖不到：窗口 chrome、DPI 感知、合成器、真实命中测试；发版前仍要跑一次 Show() 版本。
+        /// </summary>
+        public void LayoutOffscreen(double width, double height)
+        {
+            Width = width;
+            Height = height;
+            var root = OffscreenRoot;
+            if (root == null) return;
+            root.Measure(new Size(width, height));
+            root.Arrange(new Rect(0, 0, width, height));
+            root.UpdateLayout();
+        }
+
+        /// <summary>
+        /// 快照的渲染目标与尺寸：已 Show 的窗口渲染自身；未 Show（无头）时 ActualWidth 是 0，
+        /// 改渲染内容根 —— 直接 Render 一个没有 HWND 的 Window 只会得到空图。
+        /// </summary>
+        private Visual SnapshotTarget(out double width, out double height)
+        {
+            var root = OffscreenRoot;
+            if (root != null && (ActualWidth < 1 || ActualHeight < 1))
+            {
+                width = root.ActualWidth;
+                height = root.ActualHeight;
+                return root;
+            }
+            width = ActualWidth;
+            height = ActualHeight;
+            return this;
+        }
+
         /// <summary>把整个窗口渲染成 PNG（不依赖屏幕截图，控件自绘内容也在内）。</summary>
         public void SaveSnapshot(string path)
         {
-            var w = Math.Max(1, (int)Math.Round(ActualWidth));
-            var h = Math.Max(1, (int)Math.Round(ActualHeight));
+            double width, height;
+            var target = SnapshotTarget(out width, out height);
+            if (width < 1 || height < 1)
+            {
+                // 没跑过布局就别写 1×1 的假图：宁可没产物，也不要「看起来通过」
+                Log.Warn("[shot] 窗口尚未布局，跳过快照：" + System.IO.Path.GetFileName(path));
+                return;
+            }
+            var w = (int)Math.Round(width);
+            var h = (int)Math.Round(height);
             var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
-            rtb.Render(this);
+            rtb.Render(target);
             var encoder = new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(rtb));
             using (var stream = File.Create(path)) encoder.Save(stream);
@@ -147,15 +193,19 @@ namespace WatermarkTool.App.Views
                       ?? (field != null ? FindVisualChild<System.Windows.Controls.Border>(field) : null);
             if (box == null || box.ActualWidth < 1 || box.ActualHeight < 1) return;
 
+            double baseW, baseH;
+            var ancestor = SnapshotTarget(out baseW, out baseH);
+            if (baseW < 1 || baseH < 1) return;
+
             // 直接 Render(box) 会丢掉 TextBox / 自绘 Stepper 的内容（实测只剩白底），
             // 所以先按 4 倍 DPI 渲染整窗，再按 box 在窗口中的位置裁剪。
             const int scale = 4;
-            var fullW = (int)Math.Ceiling(ActualWidth) * scale;
-            var fullH = (int)Math.Ceiling(ActualHeight) * scale;
+            var fullW = (int)Math.Ceiling(baseW) * scale;
+            var fullH = (int)Math.Ceiling(baseH) * scale;
             var rtb = new RenderTargetBitmap(fullW, fullH, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
-            rtb.Render(this);
+            rtb.Render(ancestor);
 
-            var origin = box.TransformToAncestor(this).Transform(new Point(0, 0));
+            var origin = box.TransformToAncestor(ancestor).Transform(new Point(0, 0));
             var x = Math.Max(0, Math.Min((int)Math.Round(origin.X * scale), fullW - 1));
             var y = Math.Max(0, Math.Min((int)Math.Round(origin.Y * scale), fullH - 1));
             var w = Math.Min((int)Math.Ceiling(box.ActualWidth * scale), fullW - x);
