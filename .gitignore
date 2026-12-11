@@ -31,4 +31,5 @@ plaintext/
 artifacts/*
 !artifacts/RELEASE_NOTES.md
 !artifacts/RELEASE_NOTES-v1.0.2.md
+!artifacts/RELEASE_NOTES-v1.0.3.md
 *.zip
