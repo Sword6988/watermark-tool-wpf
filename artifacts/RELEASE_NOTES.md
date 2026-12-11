@@ -1,5 +1,8 @@
 # v1.0.1 — 单文件 exe 版
 
+> **历史存档**：这是 v1.0.1 Release 当时的发布说明，正文按当时事实保留，不随后续版本更新。
+> 当前版本、完整变更与验证结果见 `CHANGELOG.md`；v1.0.2 的发布说明随该版本 Release 单独发布。
+
 发布日期：2026-12-10 · 目标框架：.NET Framework 4.8 · 平台：Windows x64
 仓库：https://github.com/Sword6988/watermark-tool-wpf · 许可：MIT
 

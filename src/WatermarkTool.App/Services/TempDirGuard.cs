@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -70,8 +71,17 @@ namespace WatermarkTool.App.Services
 
             var info = new DirectoryInfo(dir);
             var security = info.GetAccessControl();
-            // 断开继承并丢掉继承来的规则：共享 TEMP 上「Everyone 可写」这类 ACE 就此失效
+            // 断开继承并丢掉继承来的规则：共享 TEMP 上「Everyone 可写」这类继承 ACE 就此失效。
+            // 但显式 ACE 不会被这一步移除（别人预先建好目录并显式授权时仍会留下），
+            // 所以把遗留的 Allow 规则也清干净再重建白名单。Deny 保留：显式 Deny 优先于
+            // Allow，删掉它反而会放大权限。
             security.SetAccessRuleProtection(true, false);
+            var allowRules = new List<FileSystemAccessRule>();
+            foreach (FileSystemAccessRule rule in security.GetAccessRules(true, false, typeof(SecurityIdentifier)))
+            {
+                if (rule.AccessControlType == AccessControlType.Allow) allowRules.Add(rule);
+            }
+            foreach (var rule in allowRules) security.RemoveAccessRuleSpecific(rule);
 
             const InheritanceFlags inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
             AddFullControl(security, WindowsIdentity.GetCurrent().User, inherit);

@@ -364,11 +364,12 @@ LICENSE / CHANGELOG.md / .gitignore
 | 程序集版本 | 1.0.2.0，唯一真源 `Directory.Build.props` |
 | 仓库 | https://github.com/Sword6988/watermark-tool-wpf |
 | 许可 | MIT（[LICENSE](LICENSE)） |
-| CI | `.github/workflows/build.yml`：windows-latest + .NET 10 SDK，锁定还原 → Release 构建 → XAML 资源键校验 → SmokeTest → 单文件空目录验收，报告上传 artifact |
+| CI | `.github/workflows/build.yml`：windows-latest + .NET 10 SDK，锁定还原 → Release 构建 → XAML 资源键校验 → SmokeTest → 无头 UI 自检 → 单文件空目录验收，报告与快照上传 artifact |
 | Release 产物 | `WatermarkTool-v1.0.2-win-x64.exe`（17.7 MB 单文件），由 `tools/Package.ps1` 生成并附到 GitHub Release；v1.0.0 的目录版 zip 保留在旧 Release 作对照 |
 
-`--uitest` / `--uishot` 需要真实窗口与桌面会话，CI 不跑，按 §三 在本地执行；
-`--selftest` 经 `tools/VerifyOneFile.ps1` 在 CI 里以单文件 exe 形式跑一遍。
+`--uitest --headless` / `--uishot --headless` 不需要桌面会话，CI 每次构建都跑（见 §三）；
+不带 `--headless` 的真窗口版仍是发版前的本地门禁。`--selftest` 经
+`tools/VerifyOneFile.ps1` 在 CI 里以单文件 exe 形式再跑一遍。
 完整变更与审计结论见 [CHANGELOG.md](CHANGELOG.md) 与
 [docs/AUDIT-2026-12-10.md](docs/AUDIT-2026-12-10.md)。
 

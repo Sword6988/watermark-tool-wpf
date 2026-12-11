@@ -46,6 +46,9 @@
 - README §一 原文写「这些公告的触发路径都不可达」，对 `CVE-2026-106116` 是错的：该条可通过
   普通 `Image.Load` 触发。已按实测结果改写为「三条不可达 + 一条可达但已按魔数拒绝」，并补上
   触发条件、实测数据与代价说明。
+- 封版审计订正 README §九：删掉「`--uitest` / `--uishot` 需要桌面会话，CI 不跑」的旧表述，
+  CI 流程链补上 `UI test (headless)`；`artifacts/RELEASE_NOTES.md` 顶部标注为 v1.0.1 历史存档。
+- `TempDirGuard` 收紧 ACL 时额外清掉遗留的显式 Allow 规则并订正注释（断开继承只丢继承 ACE）。
 
 ## v1.0.1 — 2026-12-10
 
