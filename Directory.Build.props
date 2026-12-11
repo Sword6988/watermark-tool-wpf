@@ -5,9 +5,9 @@
       以及由 tools/Package.ps1 直接读取产物名，都从这个值派生，无需另行同步。
   -->
   <PropertyGroup>
-    <Version>1.0.2</Version>
-    <AssemblyVersion>1.0.2.0</AssemblyVersion>
-    <FileVersion>1.0.2.0</FileVersion>
+    <Version>1.0.3</Version>
+    <AssemblyVersion>1.0.3.0</AssemblyVersion>
+    <FileVersion>1.0.3.0</FileVersion>
     <Product>图片 / PDF 文字水印工具</Product>
     <Company>Sword6988</Company>
     <Copyright>Copyright (c) 2026 Sword6988</Copyright>

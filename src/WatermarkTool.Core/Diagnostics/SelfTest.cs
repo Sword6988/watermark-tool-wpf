@@ -131,7 +131,7 @@ namespace WatermarkTool.Core.Diagnostics
                 var pages = PdfWatermarkWriter.Write(pdfIn, pdfOut, spec);
 
                 var inkPages = 0;
-                // 用 MediaDocument 读回：它会把 /Rotate 传给 pdfium，栅格化尺寸与视觉尺寸一致
+                // 用 MediaDocument 读回：pdfium 自动应用 /Rotate，栅格化尺寸与视觉尺寸一致
                 using (var back = new MediaDocument(pdfOut))
                 {
                     for (var i = 0; i < back.PageCount; i++)
@@ -151,6 +151,7 @@ namespace WatermarkTool.Core.Diagnostics
             }
 
             // 4-5) /Rotate 页（补偿方向正确性）：90 与 270 各占一项，前者发现过「漏一段」的缺陷
+            //      本轮补上内容方向断言：只查水印四角墨迹抓不到「pdfium 已转一次、调用方又转一次」
             foreach (var deg in new[] { 90, 270 })
             {
                 try
@@ -163,8 +164,35 @@ namespace WatermarkTool.Core.Diagnostics
                         page.Height = XUnit.FromPoint(842);
                         page.Rotate = deg;
                         using (var gfx = XGraphics.FromPdfPage(page))
-                            gfx.DrawString("rotated", new XFont("Arial", 14), XBrushes.Black, new XPoint(72, 90));
+                        {
+                            // 左上角实心标记（60x60）：页转正后 /Rotate 90 应落在右上角、
+                            // /Rotate 270 应落在左下角。文字放正中，避免污染四角象限。
+                            gfx.DrawRectangle(XBrushes.Black, 0, 0, 60, 60);
+                            gfx.DrawString("rotated", new XFont("Arial", 14), XBrushes.Black,
+                                new XPoint(280, 420));
+                        }
                         doc.Save(pdfIn);
+                    }
+
+                    // 方向断言：读**未加水印**的原始页，此时只有左上角标记有墨迹
+                    var expectedCorner = deg == 90 ? 1 : 2; // 0=左上 1=右上 2=左下 3=右下
+                    var dirOk = false;
+                    string dirDetail = "方向检查未执行";
+                    using (var raw = new MediaDocument(pdfIn))
+                    {
+                        var mark = raw.PageImage(0, 60);
+                        var q = new[]
+                        {
+                            InkRatio(mark, 0, 0, mark.Width / 4, mark.Height / 4),
+                            InkRatio(mark, mark.Width * 3 / 4, 0, mark.Width / 4, mark.Height / 4),
+                            InkRatio(mark, 0, mark.Height * 3 / 4, mark.Width / 4, mark.Height / 4),
+                            InkRatio(mark, mark.Width * 3 / 4, mark.Height * 3 / 4,
+                                mark.Width / 4, mark.Height / 4),
+                        };
+                        dirOk = q[expectedCorner] > 0.01 &&
+                                q.Where((r, k) => k != expectedCorner).All(r => r < 0.001);
+                        dirDetail = "标记角=" + expectedCorner + " 四角=" +
+                                    string.Join(",", q.Select(r => r.ToString("F4")));
                     }
                     var pdfOut = MediaCatalog.UniquePath(Path.Combine(cnDir, "旋转页" + deg + "_水印版.pdf"));
                     PdfWatermarkWriter.Write(pdfIn, pdfOut, spec);
@@ -182,10 +210,11 @@ namespace WatermarkTool.Core.Diagnostics
                         // 视觉尺寸必须是 842x595（横过来），四角都有墨迹才算补偿正确
                         var expectedW = (int)Math.Round(842 * 60 / 72.0);
                         var ok = back.PageCount == 1 && pageImage.Width == expectedW &&
-                                 corners.All(r => r > 0.001);
+                                 corners.All(r => r > 0.001) && dirOk;
                         Check("pdf-rotate" + deg, ok, "视觉尺寸=" + pageImage.Width + "x" + pageImage.Height +
                                                       " 四角墨迹覆盖率=" +
-                                                      string.Join(",", corners.Select(r => (r * 100).ToString("F2") + "%")));
+                                                      string.Join(",", corners.Select(r => (r * 100).ToString("F2") + "%")) +
+                                                      " | " + dirDetail);
                     }
                 }
                 catch (Exception ex)

@@ -1,5 +1,44 @@
 # CHANGELOG
 
+## v1.0.3 — 2026-12-11
+
+**修掉 `/Rotate` 页预览内容侧躺（二次旋转）。** 只动预览栅格化入口，未改框架、渲染算法、
+写出端与交互契约。
+
+### 修复内容
+
+- 用户用一份 `MediaBox 602×848` + `/Rotate 90` 的营业执照 PDF 反馈预览异常：整页内容侧躺、
+  文字竖排，水印网格与内容对不上。
+- 根因：`MediaDocument.PageImage` 认为「pdfium 的 `Render` **不会**自动应用 `/Rotate`，
+  必须由调用方传 rotate」，于是按 `PageRotation()` 再传一次 `PdfRotation.Rotate90`。
+  实测 pdfium 的 `PageSizes` 对该 PDF 已返回 **848×602**（视觉尺寸），
+  `FPDF_RenderPageBitmap` 的 rotation 参数是**额外**旋转 —— 页面自带的 `/Rotate` 已经被应用，
+  再传一次就是二次旋转。`/Rotate 270` 同理。
+- 修法：`PageImage` 的 rotation 固定 `PdfRotation.Rotate0`，删掉不再使用的 `ToPdfRotation`；
+  `ReadPageGeometry` / `PageImage` 的注释按实测订正。MediaBox 与 `/Rotate` 仍保留给
+  `PdfWatermarkWriter` 做坐标 / 角度补偿，写出端本来就没走 `PageImage`，**最终产物未受影响**。
+- 影响范围：`PreviewRenderer`（界面预览）与自检里用 `MediaDocument` 读回 PDF 的三项断言；
+  `BatchRunner` 的 `PageImage` 只在非 PDF 分支调用。
+
+### 自检补漏
+
+- 原 `pdf-rotate90` / `pdf-rotate270` 只断言「加水印版四角都有墨迹」，水印平铺四角必然有墨迹，
+  **测不出内容方向**，所以这个 bug 一直被 12/12 绿灯掩盖。
+- 现在旋转页生成时在左上角画一个 60×60 实心标记（文字移到正中避免污染四角），并读
+  **未加水印的原始页**断言标记落在唯一预期角：`/Rotate 90` → 右上、`/Rotate 270` → 左下，
+  其余三角墨迹必须为 0。项数仍是 12，`VerifyOneFile` 无需改动。
+- 角度方向由独立探针实测确认（`PageSizes=842×595`；`Rotate0` 时左上角标记落在右上/左下，
+  `Rotate90` 会跑到右下）。
+
+### 验证
+
+- 修复后用同一份营业执照的解密明文跑 `PreviewRenderer`：内容正向横版、`营业执照`横排、
+  红色印章居上、二维码右上，红色「机密文件」30° 平铺铺满整页且未溢出。
+- 端到端再跑 `PdfWatermarkWriter.Write` 输出水印版并用 pdfium 渲染：视觉尺寸 848×602，
+  内容方向与水印角度均与预览一致。
+- Release 构建 0 error / 0 warning；`SmokeTest` / `--selftest` / `VerifyOneFile` 三处 12/12；
+  其中 `pdf-rotate90` 标记角=1（0.1175）、`pdf-rotate270` 标记角=2（0.1199），其余三角均为 0。
+
 ## v1.0.2 — 2026-12-10
 
 **修掉一条真实的本地 DoS 通道：BigTIFF 输入会让解码线程永不返回。** 未改框架、未改渲染与交互。

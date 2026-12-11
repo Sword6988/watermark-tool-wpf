@@ -136,9 +136,11 @@ namespace WatermarkTool.Core.Media
         /// <summary>
         /// 读每页的 MediaBox 与 /Rotate（PDFsharp 只解析结构，不解码页面内容）。
         ///
-        /// 为什么需要：pdfium 的 <c>Render</c> **不会**自动应用 /Rotate，必须由调用方把
-        /// rotate 参数传进去。否则「视觉是 842×595 的页」会被按 595×842 栅格化后横向
-        /// 拉伸，预览的水印网格与页面内容对不上。
+        /// 这里保留未旋转的 MediaBox 与 /Rotate，是为了给写出端做坐标 / 角度补偿；
+        /// **不是**为了喂给 pdfium 的 Render。实测：pdfium 的 <c>PageSizes</c> 对
+        /// /Rotate 90 的 595×842 页返回 842×595（已是视觉尺寸），<c>FPDF_RenderPageBitmap</c>
+        /// 也会自动应用页面 /Rotate，其 rotation 参数是**额外**旋转。若调用方再按 /Rotate
+        /// 传一次，就会二次旋转 —— 预览里整页内容侧躺就是这么来的。
         /// </summary>
         private void ReadPageGeometry()
         {
@@ -218,8 +220,9 @@ namespace WatermarkTool.Core.Media
         }
 
         /// <summary>
-        /// 取该页位图（RGBA）。图片返回原图；PDF 按 dpi 栅格化（**带上 /Rotate**，
-        /// 因此返回图与 <see cref="PageSize"/> 的宽高比一致）。
+        /// 取该页位图（RGBA）。图片返回原图；PDF 按 dpi 栅格化到 <see cref="PageSize"/>
+        /// 的视觉尺寸。rotation 固定 <c>Rotate0</c>：pdfium 自己会应用页面 /Rotate，
+        /// 再传一次等于二次旋转。
         /// </summary>
         public RgbaImage PageImage(int index = 0, int dpi = 150)
         {
@@ -231,22 +234,11 @@ namespace WatermarkTool.Core.Media
             var visual = PageSize(index);
             var w = Math.Max(1, (int)Math.Round(visual.Width * safeDpi / 72.0));
             var h = Math.Max(1, (int)Math.Round(visual.Height * safeDpi / 72.0));
-            var rotation = ToPdfRotation(PageRotation(index));
-            using (var rendered = _pdf.Render(index, w, h, safeDpi, safeDpi, rotation, PdfRenderFlags.None))
+            using (var rendered = _pdf.Render(index, w, h, safeDpi, safeDpi,
+                PdfRotation.Rotate0, PdfRenderFlags.None))
             using (var bitmap = rendered as Bitmap ?? new Bitmap(rendered))
             {
                 return RgbaImage.FromGdiBitmap(bitmap);
-            }
-        }
-
-        private static PdfRotation ToPdfRotation(int rotate)
-        {
-            switch (((rotate % 360) + 360) % 360)
-            {
-                case 90: return PdfRotation.Rotate90;
-                case 180: return PdfRotation.Rotate180;
-                case 270: return PdfRotation.Rotate270;
-                default: return PdfRotation.Rotate0;
             }
         }
 

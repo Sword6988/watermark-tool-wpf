@@ -1,6 +1,6 @@
 # 图片 / PDF 文字水印工具（C# + WPF / .NET Framework 4.8 重写版）
 
-> **版本 v1.0.2**（2026-12-10） · 仓库
+> **版本 v1.0.3**（2026-12-11） · 仓库
 > [Sword6988/watermark-tool-wpf](https://github.com/Sword6988/watermark-tool-wpf) ·
 > 许可 [MIT](LICENSE) · 变更记录 [CHANGELOG.md](CHANGELOG.md) ·
 > 全面审计 [docs/AUDIT-2026-12-10.md](docs/AUDIT-2026-12-10.md)
@@ -93,7 +93,7 @@ powershell -ExecutionPolicy Bypass -File tools\VerifyOneFile.ps1
 ```
 
 构建产物：`src\WatermarkTool.App\bin\Release\net48\WatermarkTool.exe`（已是织入后的单文件）。
-发布产物：`artifacts\WatermarkTool-v1.0.2-win-x64.exe`（约 17.7 MB），**发这一个文件即可**。
+发布产物：`artifacts\WatermarkTool-v1.0.3-win-x64.exe`（约 17.7 MB），**发这一个文件即可**。
 v1.0.0 的目录版 zip 保留在旧 Release 作对照，v1.0.1 起不再产出 zip。
 版本号唯一真源是 `Directory.Build.props`：`tools\Package.ps1` 直接读取其中的
 `<Version>` 拼出产物名，不需要另行同步；升版时只需同步 `CHANGELOG.md` 与 Release 标签。
@@ -319,7 +319,12 @@ LICENSE / CHANGELOG.md / .gitignore
 > **视觉尺寸**（842×595），`XGraphics` 只做一次「高度 = 视觉高」的翻转，内容流却始终活在
 > MediaBox 坐标系里。直接按 595×842 画会被平移 `0 -247`，漏掉一段。
 > 修复：图层按 MediaBox 尺寸渲染，绘制时把 `视觉高 − MediaBox 高` 的偏移显式补回；
-> `SelfTest` 对 90° / 270° 各检查「视觉尺寸 + 四角墨迹覆盖率均匀」，`[UITEST]` 再走一遍真实窗口。
+> `SelfTest` 对 90° / 270° 各检查「视觉尺寸 + 四角墨迹覆盖率均匀 + 内容方向」，`[UITEST]` 再走一遍真实窗口。
+>
+> **pdfium 的坑（v1.0.3 修）**：`PdfDocument.PageSizes` 对 `/Rotate 90` 返回的是**视觉尺寸**
+> （842×595），`FPDF_RenderPageBitmap` 会自动应用页面 `/Rotate`，其 rotation 参数是**额外**旋转。
+> 预览端曾误以为「pdfium 不转，要调用方传」而再传一次 90°，结果整页内容侧躺。
+> 现在 `MediaDocument.PageImage` 固定传 `Rotate0`；写出端不走这条路径，未受影响。
 
 ---
 
@@ -360,12 +365,12 @@ LICENSE / CHANGELOG.md / .gitignore
 
 | 项 | 值 |
 |---|---|
-| 当前版本 | **v1.0.2**（2026-12-10） |
-| 程序集版本 | 1.0.2.0，唯一真源 `Directory.Build.props` |
+| 当前版本 | **v1.0.3**（2026-12-11） |
+| 程序集版本 | 1.0.3.0，唯一真源 `Directory.Build.props` |
 | 仓库 | https://github.com/Sword6988/watermark-tool-wpf |
 | 许可 | MIT（[LICENSE](LICENSE)） |
 | CI | `.github/workflows/build.yml`：windows-latest + .NET 10 SDK，锁定还原 → Release 构建 → XAML 资源键校验 → SmokeTest → 无头 UI 自检 → 单文件空目录验收，报告与快照上传 artifact |
-| Release 产物 | `WatermarkTool-v1.0.2-win-x64.exe`（17.7 MB 单文件），由 `tools/Package.ps1` 生成并附到 GitHub Release；v1.0.0 的目录版 zip 保留在旧 Release 作对照 |
+| Release 产物 | `WatermarkTool-v1.0.3-win-x64.exe`（17.7 MB 单文件），由 `tools/Package.ps1` 生成并附到 GitHub Release；v1.0.0 的目录版 zip 保留在旧 Release 作对照 |
 
 `--uitest --headless` / `--uishot --headless` 不需要桌面会话，CI 每次构建都跑（见 §三）；
 不带 `--headless` 的真窗口版仍是发版前的本地门禁。`--selftest` 经
