@@ -30,4 +30,5 @@ plaintext/
 # 用 artifacts/* 而非 artifacts/，否则父目录被排除后单文件放行规则不生效）
 artifacts/*
 !artifacts/RELEASE_NOTES.md
+!artifacts/RELEASE_NOTES-v1.0.2.md
 *.zip
