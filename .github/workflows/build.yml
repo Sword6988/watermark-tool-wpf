@@ -41,16 +41,21 @@ jobs:
       - name: UI test (headless)
         shell: pwsh
         run: |
-          $exe = "src/WatermarkTool.App/bin/Release/net48/WatermarkTool.exe"
-          & $exe --selftest
-          if ($LASTEXITCODE -ne 0) { throw "selftest 退出码 $LASTEXITCODE" }
+          $exe = (Resolve-Path "src/WatermarkTool.App/bin/Release/net48/WatermarkTool.exe").Path
+          # WatermarkTool.exe 是 WinExe：pwsh 的 & 不会等 GUI 进程退出，
+          # $LASTEXITCODE 会是 $null 并被误判成失败，而 exe 还在后台跑。
+          # 统一用 Start-Process -Wait -PassThru 取真实退出码。
+          function Invoke-App([string[]]$Arguments, [string]$Label) {
+            $quoted = $Arguments | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
+            $p = Start-Process -FilePath $exe -ArgumentList $quoted -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "$Label 退出码 $($p.ExitCode)" }
+          }
+          Invoke-App @('--selftest') 'selftest'
           $png = Join-Path $env:TEMP "WatermarkTool/selftest/中文 目录/测试图.png"
           if (-not (Test-Path $png)) { throw "缺少输入图：$png" }
-          & $exe --uitest --headless $png
-          if ($LASTEXITCODE -ne 0) { throw "uitest --headless 退出码 $LASTEXITCODE" }
+          Invoke-App @('--uitest', '--headless', $png) 'uitest --headless'
           Get-Content (Join-Path $env:TEMP "WatermarkTool/uitest/uitest_report.txt")
-          & $exe --uishot --headless (Join-Path $env:TEMP "WatermarkTool/uishot")
-          if ($LASTEXITCODE -ne 0) { throw "uishot --headless 退出码 $LASTEXITCODE" }
+          Invoke-App @('--uishot', '--headless', (Join-Path $env:TEMP "WatermarkTool/uishot")) 'uishot --headless'
           # 产物统一收到工作区，方便上传（artifact 路径不支持环境变量展开）
           New-Item -ItemType Directory -Force "ui-out" | Out-Null
           Copy-Item (Join-Path $env:TEMP "WatermarkTool/uitest/*") "ui-out" -Force

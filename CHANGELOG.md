@@ -31,6 +31,8 @@
   渲染未 Show 的 Window 只会得到空图）。原实现里所有断言都是 VM 级的（预览帧哈希、
   `IsLoading` / `IsReady`、`PrimaryButtonText`），桌面依赖是附带而非必需。
   CI 增加 `UI test (headless)` 步骤并上传 `ui-headless` artifact；真窗口版本仍是发版前的本地门禁。
+  CI 首次运行暴露一个 CI 侧问题：`pwsh` 的 `&` 不等待 WinExe 退出，`$LASTEXITCODE` 为 `$null`
+  被误判成失败（exe 其实在后台跑完全绿）；已统一改用 `Start-Process -Wait -PassThru` 取真实退出码。
 
 ### 自检与验收
 
