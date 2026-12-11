@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using WatermarkTool.Core.Logging;
 
 namespace WatermarkTool.Core.Dlp
@@ -51,8 +52,20 @@ namespace WatermarkTool.Core.Dlp
         private const double AdhocBudget = 120.0;
         private static readonly long DefaultMaxPlainBytes = 4L * 1024 * 1024 * 1024;
 
+        /// <summary>
+        /// 明文目录里的归属标记。进程用 <c>FileShare.None</c> 独占持有这个文件；
+        /// 进程一死（正常退出 / 崩溃 / 强杀）内核立刻放锁，下一次启动据此判断孤儿。
+        /// </summary>
+        public const string OwnerLockName = ".owner.lock";
+
+        private static readonly Regex OwnedDirPattern = new Regex(
+            "^wm-dlp-[0-9a-f]{12}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
         private static readonly object Gate = new object();
         private static readonly List<string> PlainDirs = new List<string>();
+        /// <summary>本进程持有的归属锁，键为目录；与 PlainDirs 同步增删。</summary>
+        private static readonly Dictionary<string, FileStream> OwnerLocks =
+            new Dictionary<string, FileStream>(StringComparer.OrdinalIgnoreCase);
         private static long _plainBytes;
         private static bool _exitHooked;
 
@@ -179,6 +192,84 @@ namespace WatermarkTool.Core.Dlp
             catch { /* 注册不上就只能依赖显式释放 */ }
         }
 
+        /// <summary>
+        /// 启动时清理上一次进程被强杀 / 崩溃遗留的明文目录，返回清理个数。
+        ///
+        /// 归属判定不靠 PID（会复用、跨会话难比对），靠**内核文件锁**：
+        /// 每个明文目录创建时放一个 <see cref="OwnerLockName"/>，持有进程以
+        /// <c>FileShare.None</c> 独占打开；进程被杀时内核立刻放锁。扫描时若能以
+        /// <c>FileShare.None</c> 打开，说明没有活进程持有 → 孤儿，直接删；打不开就跳过，
+        /// 绝不碰另一个实例正在用的明文。旧版（无锁文件）的残留按 30 分钟年龄兜底清理。
+        /// </summary>
+        public static int CleanupOrphanPlaintexts()
+        {
+            string[] dirs;
+            try
+            {
+                dirs = Directory.GetDirectories(Path.GetTempPath(), "wm-dlp-*");
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("扫描遗留明文目录失败：" + ex.Message);
+                return 0;
+            }
+
+            var removed = 0;
+            foreach (var dir in dirs)
+            {
+                // 严格匹配本工具生成的名字：wm-dlp- + 12 位 hex，避免误删同前缀的无关目录
+                if (!OwnedDirPattern.IsMatch(Path.GetFileName(dir) ?? string.Empty)) continue;
+
+                lock (Gate)
+                {
+                    if (PlainDirs.Contains(dir)) continue; // 本进程正在持有
+                }
+
+                var lockPath = Path.Combine(dir, OwnerLockName);
+                bool orphan;
+                if (File.Exists(lockPath))
+                {
+                    FileStream probe = null;
+                    try
+                    {
+                        // 打不开（共享冲突 / 权限不足）一律视为「别人在用」，跳过
+                        probe = new FileStream(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                        orphan = true;
+                    }
+                    catch (IOException) { continue; }
+                    catch (UnauthorizedAccessException) { continue; }
+                    catch (Exception ex)
+                    {
+                        Log.Warn("检查明文目录归属失败（" + Path.GetFileName(dir) + "）：" + ex.Message);
+                        continue;
+                    }
+                    finally { probe?.Dispose(); }
+                }
+                else
+                {
+                    // 旧版本遗留：没有归属锁可判，按最后写入时间兜底，避免切掉仍在使用的明文
+                    try
+                    {
+                        orphan = DateTime.UtcNow - Directory.GetLastWriteTimeUtc(dir) > TimeSpan.FromMinutes(30);
+                    }
+                    catch { continue; }
+                }
+
+                if (!orphan) continue;
+                try
+                {
+                    Directory.Delete(dir, true);
+                    removed++;
+                    Log.Info("[dlp] 清理遗留明文目录：" + Path.GetFileName(dir));
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn("清理遗留明文目录失败（" + Path.GetFileName(dir) + "）：" + ex.Message);
+                }
+            }
+            return removed;
+        }
+
         /// <summary>为某个源文件分配一份受控的临时明文路径。</summary>
         public static string NewPlaintextPath(string src)
         {
@@ -189,6 +280,17 @@ namespace WatermarkTool.Core.Dlp
                 dir = Path.Combine(Path.GetTempPath(), "wm-dlp-" + Guid.NewGuid().ToString("N").Substring(0, 12));
                 Directory.CreateDirectory(dir);
                 PlainDirs.Add(dir);
+                try
+                {
+                    // 独占持有；进程被 OS 回收时自动放锁。锁建不起来只记 WARN，
+                    // 不阻断解密 —— 退回到「正常退出靠 ReleaseAll」的旧行为。
+                    OwnerLocks[dir] = new FileStream(Path.Combine(dir, OwnerLockName),
+                        FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn("明文目录归属锁建立失败：" + ex.Message);
+                }
             }
             return Path.Combine(dir, Path.GetFileName(src));
         }
@@ -214,6 +316,16 @@ namespace WatermarkTool.Core.Dlp
                     try { released = new FileInfo(path).Length; } catch { /* 拿不到大小就按 0 扣 */ }
                     File.Delete(path);
                 }
+                // 先放归属锁再删目录：Windows 上 FileShare.None 的句柄没关，
+                // Directory.Delete 会失败 —— 恰恰是「正常退出也留残留」的坑。
+                lock (Gate)
+                {
+                    if (OwnerLocks.TryGetValue(dir, out var handle))
+                    {
+                        try { handle.Dispose(); } catch { /* 已经关了 */ }
+                        OwnerLocks.Remove(dir);
+                    }
+                }
                 try { Directory.Delete(dir, true); } catch { /* 目录里可能还有别的文件 */ }
                 lock (Gate)
                 {
@@ -235,6 +347,11 @@ namespace WatermarkTool.Core.Dlp
             {
                 dirs = new List<string>(PlainDirs);
                 PlainDirs.Clear();
+                foreach (var pair in OwnerLocks)
+                {
+                    try { pair.Value.Dispose(); } catch { /* 已经关了 */ }
+                }
+                OwnerLocks.Clear();
                 _plainBytes = 0;
             }
             foreach (var dir in dirs)

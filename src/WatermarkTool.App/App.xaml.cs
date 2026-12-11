@@ -41,6 +41,19 @@ namespace WatermarkTool.App
 
             Log.Info("[app] 启动，参数=" + string.Join(" ", e.Args));
 
+            // 上一次进程被强杀 / 崩溃时 ProcessExit 不会执行，明文目录会留在 %TEMP%。
+            // 靠目录里的独占锁判断归属：能拿到锁的就是孤儿，直接删；拿不到说明
+            // 另一个实例还在用，跳过。失败只记 WARN，绝不阻塞启动。
+            try
+            {
+                var cleaned = WatermarkTool.Core.Dlp.DlpLayer.CleanupOrphanPlaintexts();
+                if (cleaned > 0) Log.Info("[app] 已清理 " + cleaned + " 个遗留明文目录");
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("清理遗留明文目录失败：" + ex.Message);
+            }
+
             // Costura 的释放目录继承 %TEMP% 的 ACL：共享 TEMP 上收紧一次，并把共享配置写进日志。
             // 失败只记 WARN，绝不阻塞启动。
             WatermarkTool.App.Services.TempDirGuard.Run();

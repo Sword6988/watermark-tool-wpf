@@ -130,7 +130,7 @@ WatermarkTool.exe D:\扫描件\a.pdf D:\照片
 ## 三、自检（五条通道，全部可无人值守）
 
 ```bat
-:: 1) 核心链路（不开窗口）：12 项，见下方验证结果
+:: 1) 核心链路（不开窗口）：13 项，见下方验证结果
 tools\SmokeTest\bin\Release\net48\SmokeTest.exe <输出目录>
 
 :: 2) 应用自检（走 App.xaml 资源字典 + SelfTest）
@@ -143,7 +143,7 @@ WatermarkTool.exe --uitest <一个图片或 PDF 的绝对路径>
 :: 加 --headless 则不建 HWND（只跑布局 + RenderTargetBitmap），无桌面会话的 CI 也能跑：
 WatermarkTool.exe --uitest --headless <同上>
 
-:: 4) 单文件交付验收：exe 单独拷进空目录跑自检，断言 12 项全绿、发布目录无 config、旁挂文件数为 0
+:: 4) 单文件交付验收：exe 单独拷进空目录跑自检，断言 13 项全绿、发布目录无 config、旁挂文件数为 0
 powershell -ExecutionPolicy Bypass -File tools\VerifyOneFile.ps1
 ```
 
@@ -175,11 +175,12 @@ CI（`.github/workflows/build.yml`）跑的是无头版，产物 `ui_busy.png` /
 [OK] spec 循环量 / 钳位 / 颜色与后缀净化 / 非法值回退
 [OK] output-path 不覆盖原件 / 同名加序号 / 后缀净化
 [OK] dlp-release 明文即刻清除 / 计数回退 / 普通路径是空操作
+[OK] dlp-orphan 孤儿已删 / 独占锁目录保留 / 旧格式按时效
 [OK] batch-cancel 预取消 → Cancelled / 无成功 / 无产物
 [OK] pdf-open-error PdfException（非口令失败不再误报「该 PDF 设有打开口令」）
 [OK] pdf-password 真口令=友好拒绝 仅所有者口令页数=1 该 PDF 已加密=True
 [OK] bigtiff-reject 魔数识别=True 拒绝=NotSupportedException 耗时=0ms 普通TIFF可读=True
-总计 12 项 | 失败 0 项
+总计 13 项 | 失败 0 项
 [SELFTEST] PASS
 
 [UITEST] PASS  预览 + 调参无空白帧 + 批处理 + 单按钮状态切换链路通过（图片与 3 页 PDF 各跑一次）
@@ -187,7 +188,7 @@ CI（`.github/workflows/build.yml`）跑的是无头版，产物 `ui_busy.png` /
            处理中主按钮=取消处理 命令=CancelCommand；结束后按钮恢复=True
 [UISHOT] ui_top.png / ui_bottom.png / ui_field.png：进度条与输出目录行已消失；底部只剩一个主按钮（无文件时为灰底禁用态「开始添加水印」，与 BtnSecondary 禁用态同色），独立取消按钮已移除；右侧空态改为贴边撑满的虚线放置区（不再是居中白卡片），底色与画布一致，内含放大的「文档＋加号」图标、7 个支持格式徽章与「选择文件」CTA；文件列表空态提示正常；ui_field.png 为数字框 4 倍放大图，可见紧凑堆叠的步进三角与竖分隔线；圆盘 / 色板 / 滑块 / 主按钮四态正常
 [UIBUSY] ui_busy.png：处理中主按钮变红底白字「取消处理」且可点，无第二个取消按钮；状态点为蓝、状态文字「正在处理…」，参数面板灰化冻结
-[ONEFILE] PASS  单文件 exe，空目录旁挂文件=0、发布目录 config=0；12/12 自检含 pdf / rotate90 / rotate270 / pdf-open-error / pdf-password / bigtiff-reject 全绿
+[ONEFILE] PASS  单文件 exe，空目录旁挂文件=0、发布目录 config=0；13/13 自检含 pdf / rotate90 / rotate270 / pdf-open-error / pdf-password / bigtiff-reject / dlp-orphan 全绿
            单文件 exe 亦通过 PNG + 3 页 PDF 双 --uitest（预览、调参无空白帧、单按钮状态机、产物落盘）
            启动开销：未做纯启动专项测量；端到端自检 单文件 2.12 / 2.13 / 2.16 s，目录版 2.17 / 2.16 / 2.06 s，未观察到可感知差异
            机制证据：跨启动复用实测（临时目录内程序集时间戳不变），不每次解压
@@ -232,7 +233,7 @@ LICENSE / CHANGELOG.md / .gitignore
 │     ├─ Infrastructure/                ObservableObject / RelayCommand / BitmapBridge
 │     └─ Assets/                         app.ico、app_256.png（沿用原项目资源）
 ├─ tools/
-│  ├─ SmokeTest/                        控制台冒烟入口（跑 12 项核心自检）
+│  ├─ SmokeTest/                        控制台冒烟入口（跑 13 项核心自检）
 │  ├─ Spike/                            技术验证（ImageSharp / GDI+ / PDFsharp / pdfium）
 │  ├─ CheckXamlResources.ps1            校验所有 StaticResource 键都有定义（CI 调用）
 │  ├─ VerifyOneFile.ps1                 单文件空目录验收（自检全绿 + 无旁挂文件，CI 调用）
@@ -286,6 +287,12 @@ LICENSE / CHANGELOG.md / .gitignore
 `LDDec dec.exe` → `cmd /c type` → `powershell ReadAllBytes`，**以产物内容判定成功**。
 明文只落 `%TEMP%\wm-dlp-*` 受控临时目录：**从列表移除 / 清空时立即 `Release()` 删除并回退字节计数**，
 退出时 `ReleaseAll()` 兜底。`Release()` 只认该目录前缀，普通文件路径传进去是空操作，绝不碰原件。
+
+每个明文目录由创建它的进程用 `.owner.lock` 独占（`FileShare.None`）持有，进程被强杀 / 崩溃时
+内核立刻放锁 —— 下一次启动时 `CleanupOrphanPlaintexts()` 只清「能拿到锁」的孤儿目录，
+正在运行的其它实例拿不到锁，不会被误删。没有锁文件的旧版遗留目录按最后写入时间判断
+（超过 30 分钟才清），避免误伤刚创建、尚未写入锁的目录。自检第 13 项 `dlp-orphan`
+覆盖孤儿 / 活跃 / 旧格式三种情况。
 
 把 `dec.exe` 放在 `tools/LDDec/` 或设置 `WM_LDDEC_EXE`。其它环境变量（均可选）：
 

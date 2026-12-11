@@ -39,6 +39,21 @@
 - Release 构建 0 error / 0 warning；`SmokeTest` / `--selftest` / `VerifyOneFile` 三处 12/12；
   其中 `pdf-rotate90` 标记角=1（0.1175）、`pdf-rotate270` 标记角=2（0.1199），其余三角均为 0。
 
+### DLP 明文生命周期补全（同版本追加）
+
+- `ReleaseAll()` 挂在 `AppDomain.ProcessExit` 上，被强杀 / 崩溃时不会执行 —— 实测加载加密
+  PDF 后 `taskkill /F`，`%TEMP%\wm-dlp-*` 带着 8.76 MB 明文留在盘上。这是「明文只落受控目录、
+  用完立即删除」铁律的缺口，原版 Python 同样存在。
+- 修法：每个明文目录创建时放一个 `.owner.lock`，由创建进程以 `FileShare.None` 独占持有；
+  进程一死内核自动放锁。应用启动时 `DlpLayer.CleanupOrphanPlaintexts()` 扫描 `wm-dlp-*`，
+  严格匹配 `wm-dlp-[0-9a-f]{12}` 命名，能独占打开锁文件的即孤儿、直接删，打不开说明
+  另一实例在用、跳过。没有锁文件的旧版残留按最后写入时间 > 30 分钟才清，避免误伤。
+  `Release()` / `ReleaseAll()` 先放锁再删目录（Windows 上独占句柄未关会导致删除失败）。
+- 自检新增第 13 项 `dlp-orphan`：造孤儿 / 独占锁活跃目录 / 新旧两种无锁目录，断言只删
+  孤儿与过期旧目录。`VerifyOneFile` 下限 12 → 13、必需键加 `dlp-orphan`。
+- 真实强杀回归：`taskkill /F` 后残留目录与锁释放状态可复现；重启程序日志出现
+  `清理遗留明文目录：wm-dlp-3d41a51ab806` 与 `已清理 1 个遗留明文目录`，目录随即消失。
+
 ## v1.0.2 — 2026-12-10
 
 **修掉一条真实的本地 DoS 通道：BigTIFF 输入会让解码线程永不返回。** 未改框架、未改渲染与交互。

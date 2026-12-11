@@ -299,6 +299,58 @@ namespace WatermarkTool.Core.Diagnostics
                 Check("dlp-release", false, ex.GetType().Name + "：" + ex.Message);
             }
 
+            // 8b) 强杀残留清理：孤儿删掉、活实例（独占锁）不碰、旧格式按时效。
+            //     模拟的是「上一次进程被 taskkill /F，ProcessExit 没跑到」的场景。
+            try
+            {
+                var tmp = Path.GetTempPath();
+                string NewDir() => Path.Combine(tmp, "wm-dlp-" + Guid.NewGuid().ToString("N").Substring(0, 12));
+
+                var orphan = NewDir();
+                var live = NewDir();
+                var staleOld = NewDir();
+                var freshOld = NewDir();
+                FileStream liveLock = null;
+                try
+                {
+                    Directory.CreateDirectory(orphan);
+                    File.WriteAllText(Path.Combine(orphan, "plain.txt"), "orphan");
+                    File.WriteAllText(Path.Combine(orphan, DlpLayer.OwnerLockName), "released");
+
+                    Directory.CreateDirectory(live);
+                    File.WriteAllText(Path.Combine(live, "plain.txt"), "live");
+                    liveLock = new FileStream(Path.Combine(live, DlpLayer.OwnerLockName),
+                        FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+
+                    Directory.CreateDirectory(staleOld);
+                    File.WriteAllText(Path.Combine(staleOld, "plain.txt"), "stale");
+                    Directory.SetLastWriteTimeUtc(staleOld, DateTime.UtcNow - TimeSpan.FromHours(2));
+
+                    Directory.CreateDirectory(freshOld);
+                    File.WriteAllText(Path.Combine(freshOld, "plain.txt"), "fresh");
+
+                    DlpLayer.CleanupOrphanPlaintexts();
+
+                    var ok = !Directory.Exists(orphan) && Directory.Exists(live)
+                             && !Directory.Exists(staleOld) && Directory.Exists(freshOld)
+                             && File.ReadAllText(Path.Combine(live, "plain.txt")) == "live"
+                             && File.ReadAllText(Path.Combine(freshOld, "plain.txt")) == "fresh";
+                    Check("dlp-orphan", ok, "孤儿已删 / 独占锁目录保留 / 旧格式按时效");
+                }
+                finally
+                {
+                    liveLock?.Dispose();
+                    foreach (var d in new[] { orphan, live, staleOld, freshOld })
+                    {
+                        try { if (Directory.Exists(d)) Directory.Delete(d, true); } catch { /* 清不掉留给下次 */ }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Check("dlp-orphan", false, ex.GetType().Name + "：" + ex.Message);
+            }
+
             // 9) 取消契约：预取消的批处理一个文件都不能落盘
             try
             {
